@@ -6,6 +6,27 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
+    <!-- Composing Pinyin Preview Strip (shown only while composing Chinese pinyin) -->
+    <TextView
+        android:id="@+id/tvComposingPinyin"
+        android:layout_width="match_parent"
+        android:layout_height="22dp"
+        android:ellipsize="start"
+        android:gravity="center_vertical"
+        android:includeFontPadding="false"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:singleLine="true"
+        android:textSize="12.5sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/composingDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:visibility="gone" />
+
     <!-- Area A: Top toolbar / candidate strip (fixed 44dp height) -->
     <FrameLayout
         android:id="@+id/topBarContainer"
@@ -25,13 +46,13 @@
             <TextView
                 android:id="@+id/btnToolbarLang"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="match_parent"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
                 android:minWidth="48dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:text="@string/ime_strip_mode_zh"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
@@ -39,14 +60,14 @@
             <TextView
                 android:id="@+id/btnToolbarScript"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
-                android:layout_marginStart="8dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
                 android:minWidth="48dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:text="@string/ime_strip_simp"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />

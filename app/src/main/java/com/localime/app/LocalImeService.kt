@@ -1,12 +1,12 @@
 // File: app/src/main/java/com/localime/app/LocalImeService.kt
 package com.localime.app
 
-import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -40,7 +40,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.function.Consumer
 import kotlin.math.roundToInt
 
 class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionListener {
@@ -63,10 +62,13 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     private var isGridExpanded: Boolean = false
     private var isHardwareKeyboardConnected: Boolean = false
     private var forceShowSoftKeyboardWithHw: Boolean = false
-    private var isCrossWindowBlurEnabled: Boolean = false
     private var lastObservedDbRevision: Long = -1L
+    private var lastDisplayPinyin: String = ""
 
-    private var blurStateListener: Consumer<Boolean>? = null
+    private var langPillBg: GradientDrawable? = null
+    private var scriptPillBg: GradientDrawable? = null
+    private var langPillRipple: RippleDrawable? = null
+    private var scriptPillRipple: RippleDrawable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -84,7 +86,6 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         )
 
         isHardwareKeyboardConnected = detectHardwareKeyboard(resources.configuration)
-        initBlurListenerIfSupported()
 
         serviceScope.launch(Dispatchers.IO) {
             dbHelper.ensureReady()
@@ -108,6 +109,8 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         inflated.rvCandidatesGrid.layoutManager = GridLayoutManager(this, 4)
         inflated.rvCandidatesGrid.adapter = gridCandidateAdapter
         inflated.rvCandidatesGrid.itemAnimator = null
+
+        initToolbarPillDrawables(inflated)
 
         inflated.btnToolbarLang.setOnClickListener {
             onSwitchLanguage()
@@ -273,7 +276,10 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
 
     override fun onDestroy() {
         decodeJob?.cancel()
-        removeBlurListenerIfSupported()
+        langPillBg = null
+        scriptPillBg = null
+        langPillRipple = null
+        scriptPillRipple = null
         binding = null
         serviceScope.cancel()
         super.onDestroy()
@@ -333,13 +339,17 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
             inputController.backspace()
             val ic = currentInputConnection
             if (!inputController.isComposing()) {
+                lastDisplayPinyin = ""
                 ic?.setComposingText("", 1)
                 ic?.finishComposingText()
                 isGridExpanded = false
                 submitCandidates(emptyList(), predictionMode = false)
                 updateKeyboardAreaVisibility()
             } else {
-                ic?.setComposingText(inputController.composingPinyin.toString(), 1)
+                val raw = inputController.composingPinyin.toString()
+                lastDisplayPinyin = raw
+                ic?.setComposingText(raw, 1)
+                updateComposingPinyinBar(raw)
                 triggerAsyncDecode()
             }
             return
@@ -466,7 +476,11 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     private fun handleChineseLetter(ch: Char): Boolean {
         val appended = inputController.appendChar(ch)
         if (!appended) return false
-        currentInputConnection?.setComposingText(inputController.composingPinyin.toString(), 1)
+        val raw = inputController.composingPinyin.toString()
+        lastDisplayPinyin = raw
+        currentInputConnection?.setComposingText(raw, 1)
+        updateComposingPinyinBar(raw)
+        updateTopBarMode()
         triggerAsyncDecode()
         return true
     }
@@ -494,7 +508,9 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
             } else {
                 rawSnapshot
             }
+            lastDisplayPinyin = displayText
             currentInputConnection?.setComposingText(displayText, 1)
+            updateComposingPinyinBar(displayText)
             submitCandidates(result.candidates, predictionMode = false)
         }
     }
@@ -507,7 +523,9 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         ic.commitText(pending.committedText, 1)
 
         if (pending.remainingPinyin.isNotEmpty()) {
+            lastDisplayPinyin = pending.remainingPinyin
             ic.setComposingText(pending.remainingPinyin, 1)
+            updateComposingPinyinBar(pending.remainingPinyin)
             triggerAsyncDecode()
             updateKeyboardAreaVisibility()
             return
@@ -606,6 +624,7 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     private fun clearCandidatesOnly() {
         decodeJob?.cancel()
         inputController.clear()
+        lastDisplayPinyin = ""
         isGridExpanded = false
         submitCandidates(emptyList(), predictionMode = false)
         updateKeyboardAreaVisibility()
@@ -617,17 +636,37 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
             currentInputConnection?.finishComposingText()
         }
         inputController.clear()
+        lastDisplayPinyin = ""
         isGridExpanded = false
         submitCandidates(emptyList(), predictionMode = false)
     }
 
     // ---- UI, Hardware Keyboard & Frosted Glass ----
 
+    private fun updateComposingPinyinBar(displayPinyin: String) {
+        val ui = binding ?: return
+        val visible = inputController.isComposing() && displayPinyin.isNotEmpty()
+        ui.tvComposingPinyin.visibility = if (visible) View.VISIBLE else View.GONE
+        ui.composingDivider.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) {
+            ui.tvComposingPinyin.text = displayPinyin
+        }
+    }
+
     private fun updateTopBarMode() {
         val ui = binding ?: return
-        val hasCandidates = inputController.isComposing() || inputController.currentCandidates.isNotEmpty()
+        val composing = inputController.isComposing()
+        val hasCandidates = composing || inputController.currentCandidates.isNotEmpty()
         ui.toolbarRow.visibility = if (hasCandidates) View.GONE else View.VISIBLE
         ui.candidateBarRow.visibility = if (hasCandidates) View.VISIBLE else View.GONE
+        if (composing) {
+            val text = lastDisplayPinyin.ifEmpty { inputController.composingPinyin.toString() }
+            updateComposingPinyinBar(text)
+        } else {
+            lastDisplayPinyin = ""
+            ui.tvComposingPinyin.visibility = View.GONE
+            ui.composingDivider.visibility = View.GONE
+        }
     }
 
     private fun updateExpandArrowVisual() {
@@ -655,26 +694,49 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         styleToolbarPills(isZh, isTrad)
     }
 
-    private fun styleToolbarPills(isZh: Boolean, isTrad: Boolean) {
-        val ui = binding ?: return
+    private fun initToolbarPillDrawables(ui: ImeRootViewBinding) {
         val density = resources.displayMetrics.density
-        val ripple = ColorStateList.valueOf(currentTheme.funcKeyPressedColor)
+        val insetV = (8f * density).roundToInt() // Renders sleek 28dp pill inside full 44dp touch target
+        val rippleColor = ColorStateList.valueOf(currentTheme.funcKeyPressedColor)
 
         val langBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 999f
-            setColor(if (isZh) currentTheme.stripBadgeBgColor else currentTheme.funcKeyBgColor)
-            setStroke((0.8f * density).toInt().coerceAtLeast(1), currentTheme.keyBorderOuterColor)
         }
-        ui.btnToolbarLang.background = RippleDrawable(ripple, langBg, null)
+        val langInset = InsetDrawable(langBg, 0, insetV, 0, insetV)
+        val langRipple = RippleDrawable(rippleColor, langInset, langInset)
+        langPillBg = langBg
+        langPillRipple = langRipple
+        ui.btnToolbarLang.background = langRipple
+
+        val scriptBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f
+        }
+        val scriptInset = InsetDrawable(scriptBg, 0, insetV, 0, insetV)
+        val scriptRipple = RippleDrawable(rippleColor, scriptInset, scriptInset)
+        scriptPillBg = scriptBg
+        scriptPillRipple = scriptRipple
+        ui.btnToolbarScript.background = scriptRipple
+    }
+
+    private fun styleToolbarPills(isZh: Boolean, isTrad: Boolean) {
+        val ui = binding ?: return
+        val density = resources.displayMetrics.density
+        val strokePx = (0.8f * density).toInt().coerceAtLeast(1)
+        val rippleColor = ColorStateList.valueOf(currentTheme.funcKeyPressedColor)
+
+        langPillBg?.apply {
+            setColor(if (isZh) currentTheme.stripBadgeBgColor else currentTheme.funcKeyBgColor)
+            setStroke(strokePx, currentTheme.keyBorderOuterColor)
+        }
+        langPillRipple?.setColor(rippleColor)
         ui.btnToolbarLang.setTextColor(
             if (isZh) currentTheme.stripBadgeTextColor else currentTheme.textColor
         )
 
         val scriptHighlighted = isZh && isTrad
-        val scriptBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 999f
+        scriptPillBg?.apply {
             setColor(
                 when {
                     scriptHighlighted -> currentTheme.accentKeyBgColor
@@ -682,9 +744,9 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
                     else -> currentTheme.funcKeyBgColor
                 }
             )
-            setStroke((0.8f * density).toInt().coerceAtLeast(1), currentTheme.keyBorderOuterColor)
+            setStroke(strokePx, currentTheme.keyBorderOuterColor)
         }
-        ui.btnToolbarScript.background = RippleDrawable(ripple, scriptBg, null)
+        scriptPillRipple?.setColor(rippleColor)
         ui.btnToolbarScript.setTextColor(
             when {
                 scriptHighlighted -> currentTheme.accentKeyTextColor
@@ -764,11 +826,15 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     }
 
     private fun applyThemeAndGlass(config: Configuration = resources.configuration) {
-        val theme = KeyboardTheme.fromConfiguration(config, glassBlurActive = isCrossWindowBlurEnabled)
+        // Always use crisp self-contained frosted palette without fullscreen window blur
+        val theme = KeyboardTheme.fromConfiguration(config, glassBlurActive = false)
         currentTheme = theme
 
         val ui = binding ?: return
         ui.imeRootContainer.setBackgroundColor(Color.TRANSPARENT)
+        ui.tvComposingPinyin.setBackgroundColor(theme.stripBgColor)
+        ui.tvComposingPinyin.setTextColor(theme.stripBadgeTextColor)
+        ui.composingDivider.setBackgroundColor(theme.keyBorderOuterColor)
         ui.topBarContainer.setBackgroundColor(theme.stripBgColor)
         ui.stripDivider.setBackgroundColor(theme.topDividerColor)
         ui.expandDivider.setBackgroundColor(theme.keyBorderOuterColor)
@@ -789,48 +855,16 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         ui.customKeyboardView.updateTheme(theme)
     }
 
-    private fun initBlurListenerIfSupported() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-            isCrossWindowBlurEnabled = wm.isCrossWindowBlurEnabled
-            val listener = Consumer<Boolean> { enabled ->
-                if (isCrossWindowBlurEnabled != enabled) {
-                    isCrossWindowBlurEnabled = enabled
-                    applyGlassBlurToWindow()
-                    applyThemeAndGlass()
-                }
-            }
-            blurStateListener = listener
-            wm.addCrossWindowBlurEnabledListener(listener)
-        } else {
-            isCrossWindowBlurEnabled = false
-        }
-    }
-
-    private fun removeBlurListenerIfSupported() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val listener = blurStateListener ?: return
-            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-            wm?.removeCrossWindowBlurEnabledListener(listener)
-            blurStateListener = null
-        }
-    }
-
     private fun applyGlassBlurToWindow() {
         val imeWindow = window?.window ?: return
         imeWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
+        // Explicitly disable FLAG_BLUR_BEHIND so Android/HyperOS never fogs the entire app screen
+        // behind the compact IME toolbar.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val density = resources.displayMetrics.density
-            val blurRadiusPx = (36f * density).toInt()
-            if (isCrossWindowBlurEnabled) {
-                imeWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                val params = imeWindow.attributes
-                params.blurBehindRadius = blurRadiusPx
-                imeWindow.attributes = params
-            } else {
-                imeWindow.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                val params = imeWindow.attributes
+            imeWindow.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            val params = imeWindow.attributes
+            if (params.blurBehindRadius != 0) {
                 params.blurBehindRadius = 0
                 imeWindow.attributes = params
             }

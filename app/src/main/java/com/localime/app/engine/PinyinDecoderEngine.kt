@@ -9,10 +9,11 @@ import kotlin.math.ln
 
 enum class CandidateSourceType {
     USER_DICT,
-    SENTENCE,
     EXACT,
-    ABBR,
     PREFIX,
+    SENTENCE,
+    PARTIAL_EXACT,
+    ABBR,
     BIGRAM_PREDICT
 }
 
@@ -70,9 +71,9 @@ class PinyinDecoderEngine(
         val rankedMap = LinkedHashMap<String, Candidate>()
 
         // 1. User self-learning dictionary (weighted by freq * recency)
-        val userExactEntries = dbHelper.queryUserDictByPinyinKey(normalized, limit = 12)
+        val userExactEntries = dbHelper.queryUserDictByPinyinKey(normalized, limit = 10)
         val userAbbrEntries = if (normalized.length in 1..6) {
-            dbHelper.queryUserDictByAbbr(normalized, limit = 8)
+            dbHelper.queryUserDictByAbbr(normalized, limit = 6)
         } else {
             emptyList()
         }
@@ -93,22 +94,9 @@ class PinyinDecoderEngine(
             )
         }
 
-        // 2. Viterbi / DAG full-sentence decoding (top 1-2 multi-word sentences)
-        val sentenceCandidates = decodeSentencesWithViterbi(splits, normalized.length)
-        for ((idx, sentence) in sentenceCandidates.withIndex()) {
-            addCandidate(
-                rankedMap,
-                word = sentence.word,
-                pinyin = sentence.pinyin,
-                matchedLen = sentence.matchedLen,
-                sourceType = CandidateSourceType.SENTENCE,
-                score = SENTENCE_BASE_SCORE - idx * 5.0 + sentence.score,
-                isTraditional = isTraditional
-            )
-        }
-
-        // 3. Exact full-pinyin matches (lexicon)
-        val exactEntries = dbHelper.queryExactByPinyinKey(normalized, limit = 30)
+        // 2. Exact full-pinyin matches from lexicon (high-frequency real words come FIRST)
+        val exactEntries = dbHelper.queryExactByPinyinKey(normalized, limit = 24)
+        val topExactFreq = exactEntries.firstOrNull()?.freq ?: 0
         for (entry in exactEntries) {
             addCandidate(
                 rankedMap,
@@ -121,7 +109,41 @@ class PinyinDecoderEngine(
             )
         }
 
-        // Also check prefix syllables from the primary DP split so partial selection works smoothly
+        // 3. Only add Viterbi/DAG multi-word sentences when they are genuinely useful
+        // (avoid noisy splits like "ni'ha'o" -> "尼毫呢" overriding real words like "你好吗").
+        val shouldRunViterbi = primaryTokens.size >= 2 && (exactEntries.isEmpty() || primaryTokens.size >= 3 || topExactFreq < 2500)
+        if (shouldRunViterbi) {
+            val sentenceCandidates = decodeSentencesWithViterbi(splits, normalized.length)
+            for ((idx, sentence) in sentenceCandidates.withIndex()) {
+                addCandidate(
+                    rankedMap,
+                    word = sentence.word,
+                    pinyin = sentence.pinyin,
+                    matchedLen = sentence.matchedLen,
+                    sourceType = CandidateSourceType.SENTENCE,
+                    score = SENTENCE_BASE_SCORE - idx * 5.0 + sentence.score,
+                    isTraditional = isTraditional
+                )
+            }
+        }
+
+        // 4. Longer phrases starting with the full typed pinyin (e.g. "nihao" -> "你好吗", "你好漂亮")
+        val prefixEntries = dbHelper.queryPrefixByPinyinKey(normalized, limit = 20)
+        for (entry in prefixEntries) {
+            if (entry.pinyinKey == normalized) continue
+            addCandidate(
+                rankedMap,
+                word = entry.word,
+                pinyin = entry.pinyin,
+                matchedLen = normalized.length,
+                sourceType = CandidateSourceType.PREFIX,
+                score = PREFIX_BASE_SCORE + entry.freq,
+                isTraditional = isTraditional
+            )
+        }
+
+        // 5. Prefix-syllable partial matches (single chars/short words, e.g. "ni" -> "你" / "尼")
+        // Placed cleanly AFTER full-input words and phrases so they don't bury "你好吗".
         if (primaryTokens.size > 1) {
             val firstPrefix = StringBuilder()
             for (endIdx in (primaryTokens.size - 1) downTo 1) {
@@ -130,14 +152,14 @@ class PinyinDecoderEngine(
                     firstPrefix.append(primaryTokens[k])
                 }
                 val prefixKey = firstPrefix.toString()
-                val partialUser = dbHelper.queryUserDictByPinyinKey(prefixKey, limit = 4)
+                val partialUser = dbHelper.queryUserDictByPinyinKey(prefixKey, limit = 3)
                 for (entry in partialUser) {
                     addCandidate(
                         rankedMap,
                         word = entry.word,
                         pinyin = entry.pinyin,
                         matchedLen = prefixKey.length,
-                        sourceType = CandidateSourceType.USER_DICT,
+                        sourceType = CandidateSourceType.PARTIAL_EXACT,
                         score = PARTIAL_USER_BASE_SCORE + computeUserWeight(entry.freq, entry.lastUsed, nowMs),
                         isTraditional = isTraditional
                     )
@@ -149,7 +171,7 @@ class PinyinDecoderEngine(
                         word = entry.word,
                         pinyin = entry.pinyin,
                         matchedLen = prefixKey.length,
-                        sourceType = CandidateSourceType.EXACT,
+                        sourceType = CandidateSourceType.PARTIAL_EXACT,
                         score = PARTIAL_EXACT_BASE_SCORE + entry.freq * 0.5,
                         isTraditional = isTraditional
                     )
@@ -157,10 +179,10 @@ class PinyinDecoderEngine(
             }
         }
 
-        // 4. Initial abbreviation matches (e.g. "nh" -> "你好")
+        // 6. Initial abbreviation matches (e.g. "nh" -> "你好")
         val looksLikeAbbr = primaryTokens.all { it.length == 1 } || normalized.length in 2..6
-        if (looksLikeAbbr) {
-            val abbrEntries = dbHelper.queryByAbbr(normalized, limit = 20)
+        if (looksLikeAbbr && exactEntries.size < 10) {
+            val abbrEntries = dbHelper.queryByAbbr(normalized, limit = 16)
             for (entry in abbrEntries) {
                 addCandidate(
                     rankedMap,
@@ -169,22 +191,6 @@ class PinyinDecoderEngine(
                     matchedLen = normalized.length,
                     sourceType = CandidateSourceType.ABBR,
                     score = ABBR_BASE_SCORE + entry.freq * 0.6,
-                    isTraditional = isTraditional
-                )
-            }
-        }
-
-        // 5. Prefix-matched characters / phrases (helpful for incomplete trailing syllables)
-        if (exactEntries.size < 12) {
-            val prefixEntries = dbHelper.queryPrefixByPinyinKey(normalized, limit = 20)
-            for (entry in prefixEntries) {
-                addCandidate(
-                    rankedMap,
-                    word = entry.word,
-                    pinyin = entry.pinyin,
-                    matchedLen = normalized.length,
-                    sourceType = CandidateSourceType.PREFIX,
-                    score = PREFIX_BASE_SCORE + entry.freq * 0.4,
                     isTraditional = isTraditional
                 )
             }
@@ -209,12 +215,19 @@ class PinyinDecoderEngine(
         val cleanPrev = committedWord.trim()
         if (cleanPrev.isEmpty()) return emptyList()
 
-        val bigrams = dbHelper.queryBigrams(cleanPrev, limit = MAX_PREDICTIONS)
-        if (bigrams.isEmpty()) return emptyList()
+        val combined = ArrayList(dbHelper.queryBigrams(cleanPrev, limit = MAX_PREDICTIONS))
+        if (combined.size < 10) {
+            val continuations = dbHelper.queryPhraseContinuations(
+                prevWord = cleanPrev,
+                limit = MAX_PREDICTIONS - combined.size
+            )
+            combined.addAll(continuations)
+        }
+        if (combined.isEmpty()) return emptyList()
 
-        val seen = HashSet<String>(bigrams.size)
-        val out = ArrayList<Candidate>(bigrams.size)
-        for (entry in bigrams) {
+        val seen = HashSet<String>(combined.size)
+        val out = ArrayList<Candidate>(combined.size)
+        for (entry in combined) {
             if (!seen.add(entry.next)) continue
             val display = if (isTraditional) {
                 openCcConverter.convertToTraditional(entry.next)
@@ -253,6 +266,9 @@ class PinyinDecoderEngine(
 
         for (tokens in splits.take(MAX_SPLITS_FOR_VITERBI)) {
             if (tokens.size < 2) continue
+            // Skip noisy splits that introduce bare single-vowel "o"/"a"/"e" fragments inside short inputs
+            if (tokens.size <= 3 && tokens.any { it.length == 1 }) continue
+
             val count = tokens.size
             val dp = Array<ArrayList<ViterbiState>>(count + 1) { ArrayList() }
             dp[0].add(ViterbiState(word = "", pinyin = "", lastWord = "", score = 0.0, segmentCount = 0, matchedLen = 0))
@@ -329,7 +345,6 @@ class PinyinDecoderEngine(
 
     private fun computeUserWeight(freq: Int, lastUsedMs: Long, nowMs: Long): Double {
         val ageDays = ((nowMs - lastUsedMs).coerceAtLeast(0L)) / MILLIS_PER_DAY
-        // Smooth recency factor in [0.25, 1.0] decaying slowly over ~30 days
         val recency = 0.25 + 0.75 * exp(-ageDays / 30.0)
         val boundedFreq = freq.coerceIn(1, DictSanitizer.MAX_USER_FREQ)
         return boundedFreq * recency * 100.0
@@ -368,11 +383,12 @@ class PinyinDecoderEngine(
     }
 
     private fun priorityRank(type: CandidateSourceType): Int = when (type) {
-        CandidateSourceType.USER_DICT -> 5
+        CandidateSourceType.USER_DICT -> 6
+        CandidateSourceType.EXACT -> 5
         CandidateSourceType.SENTENCE -> 4
-        CandidateSourceType.EXACT -> 3
-        CandidateSourceType.ABBR -> 2
-        CandidateSourceType.PREFIX -> 1
+        CandidateSourceType.PREFIX -> 3
+        CandidateSourceType.PARTIAL_EXACT -> 2
+        CandidateSourceType.ABBR -> 1
         CandidateSourceType.BIGRAM_PREDICT -> 0
     }
 
@@ -381,17 +397,17 @@ class PinyinDecoderEngine(
         private const val MAX_CANDIDATES = 40
         private const val MAX_PREDICTIONS = 15
         private const val MAX_SENTENCES = 2
-        private const val MAX_SPLITS_FOR_VITERBI = 3
+        private const val MAX_SPLITS_FOR_VITERBI = 2
         private const val MAX_PHRASE_SPAN = 4
         private const val BEAM_WIDTH = 4
         private const val MILLIS_PER_DAY = 86_400_000.0
 
-        private const val USER_DICT_BASE_SCORE = 5_000_000.0
+        private const val USER_DICT_BASE_SCORE = 6_000_000.0
+        private const val EXACT_BASE_SCORE = 4_000_000.0
         private const val SENTENCE_BASE_SCORE = 3_000_000.0
-        private const val EXACT_BASE_SCORE = 1_000_000.0
-        private const val PARTIAL_USER_BASE_SCORE = 4_000_000.0
-        private const val PARTIAL_EXACT_BASE_SCORE = 800_000.0
+        private const val PREFIX_BASE_SCORE = 2_000_000.0
+        private const val PARTIAL_USER_BASE_SCORE = 1_500_000.0
+        private const val PARTIAL_EXACT_BASE_SCORE = 1_000_000.0
         private const val ABBR_BASE_SCORE = 500_000.0
-        private const val PREFIX_BASE_SCORE = 100_000.0
     }
 }

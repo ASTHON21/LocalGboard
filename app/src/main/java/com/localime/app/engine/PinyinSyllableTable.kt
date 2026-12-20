@@ -91,8 +91,8 @@ object PinyinSyllableTable {
 
 object PinyinSplitter {
 
-    private const val MAX_PATHS = 8
-    private const val MAX_PATHS_PER_NODE = 6
+    private const val MAX_PATHS = 5
+    private const val MAX_PATHS_PER_NODE = 4
 
     private data class SplitPath(
         val tokens: List<String>,

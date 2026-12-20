@@ -61,15 +61,17 @@ class MainActivity : AppCompatActivity() {
         val baseRight = binding.contentContainer.paddingRight
         val baseBottom = binding.contentContainer.paddingBottom
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.rootScrollView) { _, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bottomBars = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.ime()
             )
+            view.setPadding(sysBars.left, sysBars.top, sysBars.right, 0)
             binding.contentContainer.setPadding(
-                baseLeft + bars.left,
-                baseTop + bars.top,
-                baseRight + bars.right,
-                baseBottom + bars.bottom
+                baseLeft,
+                baseTop,
+                baseRight,
+                baseBottom + bottomBars.bottom
             )
             insets
         }

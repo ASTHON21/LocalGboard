@@ -386,6 +386,38 @@ class ImeDatabaseHelper private constructor(
         return 0
     }
 
+    /**
+     * Supplements sparse bigram tables by looking up common lexicon words that start
+     * with [prevWord] (e.g. "你好" -> "你好吗", "你好漂亮" -> returns "吗", "漂亮").
+     */
+    fun queryPhraseContinuations(prevWord: String, limit: Int = 15): List<BigramEntry> {
+        if (prevWord.isEmpty()) return emptyList()
+        ensureReady()
+        val upperBound = prevWord + '\uffff'
+        val prevLen = prevWord.length
+        val results = ArrayList<BigramEntry>()
+        val seen = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT word, freq FROM $TABLE_LEXICON WHERE word > ? AND word < ? ORDER BY freq DESC LIMIT ?",
+            arrayOf(prevWord, upperBound, (limit * 4).toString())
+        ).use { cursor ->
+            while (cursor.moveToNext() && results.size < limit) {
+                val fullWord = cursor.getString(0)
+                if (!fullWord.startsWith(prevWord) || fullWord.length <= prevLen) continue
+                val suffix = fullWord.substring(prevLen)
+                if (suffix.isEmpty() || suffix.length > 4 || !seen.add(suffix)) continue
+                results.add(
+                    BigramEntry(
+                        prev = prevWord,
+                        next = suffix,
+                        freq = cursor.getInt(1)
+                    )
+                )
+            }
+        }
+        return results
+    }
+
     fun loadOpenCcS2tMap(): Map<String, String> {
         ensureReady()
         val map = HashMap<String, String>(256)
