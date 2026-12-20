@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- File: app/src/main/res/values-night/colors.xml -->
+<resources>
+    <color name="brand_primary">#8AB4F8</color>
+    <color name="brand_primary_pressed">#669DF6</color>
+    <color name="brand_secondary_bg">#283142</color>
+    <color name="brand_secondary_bg_pressed">#344056</color>
+    <color name="brand_secondary_text">#AECBFA</color>
+
+    <color name="surface_bg">#12151C</color>
+    <color name="surface_card">#1C212B</color>
+    <color name="surface_input">#161B24</color>
+    <color name="surface_border">#2F3747</color>
+
+    <color name="text_primary">#E8EAED</color>
+    <color name="text_secondary">#9AA0A6</color>
+    <color name="text_on_primary">#0B192C</color>
+
+    <color name="status_ok_text">#81C995</color>
+    <color name="status_ok_bg">#1E3526</color>
+    <color name="status_warn_text">#FDD663</color>
+    <color name="status_warn_bg">#3A3016</color>
+
+    <color name="ime_bg">#1A1D24</color>
+    <color name="ime_card_bg">#262B35</color>
+    <color name="ime_divider">#343B48</color>
+</resources>

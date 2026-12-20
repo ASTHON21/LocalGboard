@@ -1,0 +1,60 @@
+<!-- File: app/src/main/res/values/strings.xml -->
+<resources>
+    <string name="app_name">LocalGboard</string>
+    <string name="ime_name">LocalGboard</string>
+    <string name="subtype_zh_cn">中文（拼音）</string>
+    <string name="subtype_en_us">English (US)</string>
+
+    <string name="setup_title">LocalGboard</string>
+    <string name="setup_subtitle">纯离线 Android 系统输入法 · 零网络权限 · 本地运行</string>
+    <string name="status_section_title">当前状态</string>
+    <string name="status_enabled_yes">已启用</string>
+    <string name="status_enabled_no">未启用</string>
+    <string name="status_active_yes">已设为默认</string>
+    <string name="status_active_no">未设为默认</string>
+    <string name="status_label_enable">输入法启用状态</string>
+    <string name="status_label_default">当前默认输入法</string>
+
+    <string name="action_step_1">第一步：在系统设置中启用 LocalGboard</string>
+    <string name="action_step_2">第二步：切换当前输入法</string>
+    <string name="action_step_1_hint">打开系统「管理输入法」页面并勾选 LocalGboard</string>
+    <string name="action_step_2_hint">弹出系统输入法选择器并切换到 LocalGboard</string>
+
+    <string name="test_input_label">打字测试区</string>
+    <string name="test_input_hint">点击此处唤起键盘，测试中英文输入…</string>
+    <string name="test_input_clear">清空</string>
+
+    <string name="ime_strip_mode_zh">中</string>
+    <string name="ime_strip_mode_en">EN</string>
+    <string name="ime_strip_simp">简</string>
+    <string name="ime_strip_trad">繁</string>
+    <string name="ime_strip_hint_soft">离线就绪</string>
+    <string name="ime_strip_hint_hw">物理键盘 · 候词模式</string>
+    <string name="ime_strip_expand_keyboard">键盘</string>
+    <string name="ime_strip_collapse_keyboard">收起</string>
+    <string name="ime_expand_candidates_desc">展开或收起全部候选词</string>
+    <string name="ime_close_grid_desc">收起候选词面板</string>
+
+    <string name="ime_action_search">搜索</string>
+    <string name="ime_action_send">发送</string>
+    <string name="ime_action_done">完成</string>
+    <string name="ime_action_go">前往</string>
+    <string name="ime_action_next">下一项</string>
+    <string name="ime_action_enter">↵</string>
+
+    <string name="dict_section_title">离线词库与防投毒防护</string>
+    <string name="dict_stats_loading">正在读取本地词库统计…</string>
+    <string name="dict_stats_format">词条 %1$d · 联想 %2$d · 自学习 %3$d · 简繁 %4$d</string>
+    <string name="dict_security_hint">导入与自学习均自动过滤非汉字、控制/双向欺骗字符、异常音节数与超高词频投毒。</string>
+    <string name="dict_action_import">导入本地词库（.db / .dict.yaml / .txt）</string>
+    <string name="dict_action_clean">一键清理与防投毒校验</string>
+    <string name="dict_busy">正在处理，请稍候…</string>
+    <string name="dict_import_success">导入完成：%1$s（新增词条 %2$d、联想 %3$d、简繁 %4$d，拦截异常 %5$d）</string>
+    <string name="dict_import_failed">导入失败：%1$s</string>
+    <string name="dict_clean_success">校验完成：清理异常 %1$d 条，修正越界词频 %2$d 条</string>
+    <string name="dict_clean_failed">清理失败：%1$s</string>
+    <string name="dict_picker_unavailable">未找到可用的文件管理器</string>
+
+    <string name="error_open_settings">无法打开系统输入法设置页面</string>
+    <string name="error_open_picker">无法打开输入法选择器</string>
+</resources>

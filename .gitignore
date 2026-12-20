@@ -1,0 +1,26 @@
+# File: .gitignore
+*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
+*.pyc
+.gradle/
+.kotlin/
+.idea/
+.DS_Store
+.env
+.android-preview/
+.build-outputs/
+.aistudio/
+/local.properties
+local.properties
+/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+debug.keystore
+debug.keystore.base64
+tools/__pycache__/
+tools/dict_cache/
+app/src/main/assets/ime_dict.db.tmp

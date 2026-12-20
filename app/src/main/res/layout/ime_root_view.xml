@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- File: app/src/main/res/layout/ime_root_view.xml -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/imeRootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- Area A: Top toolbar / candidate strip (fixed 44dp height) -->
+    <FrameLayout
+        android:id="@+id/topBarContainer"
+        android:layout_width="match_parent"
+        android:layout_height="44dp">
+
+        <!-- Default Toolbar (shown when no composing pinyin and no active predictions) -->
+        <LinearLayout
+            android:id="@+id/toolbarRow"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:id="@+id/btnToolbarLang"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="@string/ime_strip_mode_zh"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnToolbarScript"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="@string/ime_strip_simp"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvToolbarStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/ime_strip_hint_soft"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnToggleSoftKeyboard"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/ime_strip_expand_keyboard"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/btnHideKeyboard"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/ime_strip_collapse_keyboard"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Candidate Strip (shown when composing pinyin or displaying predictions) -->
+        <LinearLayout
+            android:id="@+id/candidateBarRow"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvCandidatesHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:overScrollMode="never"
+                android:paddingStart="6dp"
+                android:paddingEnd="4dp"
+                android:scrollbars="none" />
+
+            <View
+                android:id="@+id/expandDivider"
+                android:layout_width="1dp"
+                android:layout_height="22dp" />
+
+            <TextView
+                android:id="@+id/btnExpandCandidates"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="@string/ime_expand_candidates_desc"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="▾"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+    </FrameLayout>
+
+    <View
+        android:id="@+id/stripDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp" />
+
+    <!-- Area B: Keyboard main container -->
+    <FrameLayout
+        android:id="@+id/keyboardMainContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <com.localime.app.ui.CustomKeyboardView
+            android:id="@+id/customKeyboardView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <!-- Overlay panel for expanded 4-column candidate grid -->
+        <FrameLayout
+            android:id="@+id/expandedGridPanel"
+            android:layout_width="match_parent"
+            android:layout_height="236dp"
+            android:visibility="gone">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvCandidatesGrid"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:overScrollMode="ifContentScrolls"
+                android:padding="6dp"
+                android:scrollbars="vertical" />
+        </FrameLayout>
+
+    </FrameLayout>
+
+</LinearLayout>

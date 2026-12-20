@@ -1,0 +1,6 @@
+{
+  "name": "LocalGboard",
+  "description": "纯离线 Android 输入法基础工程（原生 XML 与自定义 Canvas View 架构）",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
