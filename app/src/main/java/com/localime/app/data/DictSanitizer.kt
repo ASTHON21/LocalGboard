@@ -217,6 +217,6 @@ object DictSanitizer {
     const val MAX_PERSONAL_PHRASE_LEN = 200
     const val MAX_CLIPBOARD_TEXT_LEN = 2000
 
-    private val SHORTCUT_REGEX = Regex("^[a-z0-9_]{1,$MAX_SHORTCUT_LEN}$")
+    private val SHORTCUT_REGEX = Regex("^[a-z]{1,$MAX_SHORTCUT_LEN}$")
     private val SQLITE_HEADER_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
 }

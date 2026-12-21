@@ -12,6 +12,14 @@
     <color name="surface_input">#161B24</color>
     <color name="surface_border">#2F3747</color>
 
+    <color name="ripple_neutral">#29FFFFFF</color>
+    <color name="ripple_accent">#3D8AB4F8</color>
+    <color name="ripple_on_primary">#330B192C</color>
+    <color name="danger_text">#F28B82</color>
+    <color name="danger_bg">#29F28B82</color>
+    <color name="danger_border">#66F28B82</color>
+    <color name="ripple_danger">#40F28B82</color>
+
     <color name="text_primary">#E8EAED</color>
     <color name="text_secondary">#9AA0A6</color>
     <color name="text_on_primary">#0B192C</color>

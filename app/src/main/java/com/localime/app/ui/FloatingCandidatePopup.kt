@@ -10,6 +10,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -30,6 +31,7 @@ class FloatingCandidatePopup(
     private var popupWindow: PopupWindow? = null
     private var rootCard: LinearLayout? = null
     private var pinyinView: TextView? = null
+    private var candidatesScroll: HorizontalScrollView? = null
     private var candidatesRow: LinearLayout? = null
     private var bgDrawable: GradientDrawable? = null
 
@@ -119,6 +121,7 @@ class FloatingCandidatePopup(
             })
             row.addView(chip)
         }
+        candidatesScroll?.scrollTo(0, 0)
 
         root.measure(
             View.MeasureSpec.makeMeasureSpec((context.resources.displayMetrics.widthPixels * 0.92f).toInt(), View.MeasureSpec.AT_MOST),
@@ -201,16 +204,26 @@ class FloatingCandidatePopup(
             setPadding((6f * density).roundToInt(), 0, (6f * density).roundToInt(), (2f * density).roundToInt())
             visibility = View.GONE
         }
+        val scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        scroll.addView(row)
 
         card.addView(pv)
-        card.addView(row)
+        card.addView(scroll)
 
         rootCard = card
         pinyinView = pv
+        candidatesScroll = scroll
         candidatesRow = row
         return card
     }

@@ -114,7 +114,14 @@ object ClipboardStore {
 
             val srcW = boundsOpts.outWidth
             val srcH = boundsOpts.outHeight
-            if (srcW <= 0 || srcH <= 0) return null
+            if (srcW <= 0 || srcH <= 0 || srcW > 12_000 || srcH > 12_000) return null
+
+            val fdLength = try {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            } catch (_: Exception) {
+                -1L
+            }
+            if (fdLength > MAX_SOURCE_IMAGE_BYTES) return null
 
             var sampleSize = 1
             while (maxOf(srcW / sampleSize, srcH / sampleSize) > MAX_THUMB_DIM_PX * 2) {
@@ -126,9 +133,6 @@ object ClipboardStore {
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
             val decoded = resolver.openInputStream(uri)?.use { stream ->
-                // Guard against absurdly huge files via bounded read check is implicit via subsampling
-                val available = try { stream.available().toLong() } catch (_: Exception) { 0L }
-                if (available > MAX_SOURCE_IMAGE_BYTES) return null
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
             } ?: return null
 
@@ -144,7 +148,10 @@ object ClipboardStore {
                 decoded
             }
 
-            val outFile = File(getImageDir(context), "clip_${System.currentTimeMillis()}.png")
+            val outFile = File(
+                getImageDir(context),
+                "clip_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}.png"
+            )
             FileOutputStream(outFile).use { fos ->
                 finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
                 fos.flush()

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
@@ -86,6 +87,7 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     private var isHardwareKeyboardConnected: Boolean = false
     private var forceShowSoftKeyboardWithHw: Boolean = false
     private var isSensitiveField: Boolean = false
+    @Volatile
     private var lastObservedDbRevision: Long = -1L
     private var lastDisplayPinyin: String = ""
 
@@ -100,6 +102,11 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     private var lastAutoCorrection: TextCorrectionEngine.UndoRecord? = null
     private var activeSpellIssue: TextCorrectionEngine.TextIssue? = null
     private var latestClipboardSuggestion: ClipboardItemEntry? = null
+    @Volatile
+    private var cachedClipThumbPath: String? = null
+    @Volatile
+    private var cachedClipThumbBitmap: Bitmap? = null
+    private var autoCapsApplied: Boolean = false
     private var ctrlShiftDownCandidate: Boolean = false
 
     private var clipboardManager: ClipboardManager? = null
@@ -108,9 +115,12 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
             serviceScope.launch(Dispatchers.IO) {
                 ClipboardStore.captureCurrentPrimaryClip(this@LocalImeService, dbHelper)
                 val latest = dbHelper.getLatestClipboardSuggestion()
+                val thumb = decodeClipThumbIfNeeded(latest)
                 withContext(Dispatchers.Main) {
-                    latestClipboardSuggestion = latest
-                    updateToolbarDynamicChips()
+                    if (currentSettings.clipboardShowInStrip && !isSensitiveField) {
+                        updateClipboardSuggestionState(latest, thumb)
+                        updateToolbarDynamicChips()
+                    }
                 }
             }
         }
@@ -278,6 +288,8 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        ctrlShiftDownCandidate = false
+        autoCapsApplied = false
         floatingPopup.dismiss()
         resetSessionState(finishComposing = true)
         super.onFinishInputView(finishingInput)
@@ -334,13 +346,18 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
             onSwitchLanguage()
             return true
         }
-        // Track Ctrl+Shift combo release trigger
+        // Track Ctrl+Shift combo release trigger (ignore auto-repeats so Ctrl+Shift+key never re-arms)
         if (currentSettings.hwLangShortcut == HwLangShortcut.CTRL_SHIFT) {
-            if ((keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) && event.isCtrlPressed ||
-                (keyCode == KeyEvent.KEYCODE_CTRL_LEFT || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT) && event.isShiftPressed
+            val isCtrlOrShift = keyCode == KeyEvent.KEYCODE_SHIFT_LEFT ||
+                keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_CTRL_LEFT ||
+                keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+            if (isCtrlOrShift && event.repeatCount == 0 &&
+                ((keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) && event.isCtrlPressed ||
+                    (keyCode == KeyEvent.KEYCODE_CTRL_LEFT || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT) && event.isShiftPressed)
             ) {
                 ctrlShiftDownCandidate = true
-            } else {
+            } else if (!isCtrlOrShift) {
                 ctrlShiftDownCandidate = false
             }
         }
@@ -445,6 +462,8 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         scriptPillRipple = null
         clipChipBg = null
         spellChipBg = null
+        cachedClipThumbBitmap = null
+        cachedClipThumbPath = null
         binding = null
         serviceScope.cancel()
         super.onDestroy()
@@ -659,6 +678,10 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     override fun onCursorMove(offset: Int) {
         if (offset == 0) return
         lastAutoCorrection = null
+        if (activeSpellIssue != null) {
+            activeSpellIssue = null
+            updateToolbarDynamicChips()
+        }
         if (inputController.isComposing()) {
             commitRawComposing()
         }
@@ -739,7 +762,9 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     }
 
     override fun onShiftStateChanged(state: ShiftState) {
-        // Rendered inside CustomKeyboardView
+        if (state == ShiftState.OFF || state == ShiftState.CAPS_LOCK) {
+            autoCapsApplied = false
+        }
     }
 
     // ---- Race-free async decoding & candidate selection ----
@@ -967,18 +992,48 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
 
     // ---- Clipboard & Spellcheck chips ----
 
+    private fun decodeClipThumbIfNeeded(item: ClipboardItemEntry?): Bitmap? {
+        if (item == null || !item.isImage || item.imagePath.isBlank()) return null
+        if (item.imagePath == cachedClipThumbPath && cachedClipThumbBitmap != null) {
+            return cachedClipThumbBitmap
+        }
+        val file = File(item.imagePath)
+        return if (file.exists()) {
+            BitmapFactory.decodeFile(file.absolutePath)
+        } else {
+            null
+        }
+    }
+
+    private fun updateClipboardSuggestionState(item: ClipboardItemEntry?, thumb: Bitmap?) {
+        latestClipboardSuggestion = item
+        if (item != null && item.isImage && thumb != null) {
+            cachedClipThumbPath = item.imagePath
+            cachedClipThumbBitmap = thumb
+        } else {
+            cachedClipThumbPath = null
+            cachedClipThumbBitmap = null
+        }
+    }
+
     private fun refreshClipboardSuggestionAsync() {
         if (!currentSettings.clipboardShowInStrip || isSensitiveField) {
-            latestClipboardSuggestion = null
+            updateClipboardSuggestionState(null, null)
             updateToolbarDynamicChips()
             return
         }
         serviceScope.launch {
-            val item = withContext(Dispatchers.IO) {
+            val (item, thumb) = withContext(Dispatchers.IO) {
                 ClipboardStore.captureCurrentPrimaryClip(this@LocalImeService, dbHelper)
-                dbHelper.getLatestClipboardSuggestion()
+                val latest = dbHelper.getLatestClipboardSuggestion()
+                latest to decodeClipThumbIfNeeded(latest)
             }
-            latestClipboardSuggestion = item
+            if (!currentSettings.clipboardShowInStrip || isSensitiveField) {
+                updateClipboardSuggestionState(null, null)
+                updateToolbarDynamicChips()
+                return@launch
+            }
+            updateClipboardSuggestionState(item, thumb)
             updateToolbarDynamicChips()
         }
     }
@@ -995,7 +1050,7 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         } else {
             ic.commitText(item.textContent, 1)
         }
-        latestClipboardSuggestion = null
+        updateClipboardSuggestionState(null, null)
         updateToolbarDynamicChips()
     }
 
@@ -1014,6 +1069,15 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
     private fun applyActiveSpellFix() {
         val issue = activeSpellIssue ?: return
         val ic = currentInputConnection ?: return
+        val beforeNow = ic.getTextBeforeCursor(issue.deleteBeforeCount, 0)?.toString().orEmpty()
+        val expectedTrimmed = issue.originalText.trimEnd(' ')
+        if (beforeNow.length < issue.deleteBeforeCount ||
+            !beforeNow.trimEnd(' ').endsWith(expectedTrimmed)
+        ) {
+            activeSpellIssue = null
+            updateToolbarDynamicChips()
+            return
+        }
         ic.deleteSurroundingText(issue.deleteBeforeCount, 0)
         ic.commitText(issue.suggestedText, 1)
         activeSpellIssue = null
@@ -1032,7 +1096,13 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         val type = editorInfo?.inputType ?: return
         val caps = currentInputConnection?.getCursorCapsMode(type) ?: 0
         if (caps != 0) {
-            kb.setShiftState(ShiftState.SINGLE_CAPS)
+            if (kb.getShiftState() == ShiftState.OFF) {
+                autoCapsApplied = true
+                kb.setShiftState(ShiftState.SINGLE_CAPS)
+            }
+        } else if (autoCapsApplied && kb.getShiftState() == ShiftState.SINGLE_CAPS) {
+            autoCapsApplied = false
+            kb.setShiftState(ShiftState.OFF)
         }
     }
 
@@ -1053,18 +1123,17 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
                 ui.btnSpellFixChip.visibility = View.GONE
                 ui.btnClipboardChip.visibility = View.VISIBLE
                 ui.tvToolbarStatus.visibility = View.GONE
-                if (clip.isImage) {
-                    val file = File(clip.imagePath)
-                    if (file.exists()) {
-                        ui.ivClipThumb.visibility = View.VISIBLE
-                        ui.ivClipThumb.setImageBitmap(BitmapFactory.decodeFile(file.absolutePath))
-                    } else {
-                        ui.ivClipThumb.visibility = View.GONE
-                    }
-                    ui.tvClipChipLabel.text = clip.textContent
+                val thumb = cachedClipThumbBitmap
+                if (clip.isImage && thumb != null && clip.imagePath == cachedClipThumbPath) {
+                    ui.ivClipThumb.visibility = View.VISIBLE
+                    ui.ivClipThumb.setImageBitmap(thumb)
                 } else {
                     ui.ivClipThumb.visibility = View.GONE
-                    ui.tvClipChipLabel.text = clip.textContent.replace('\n', ' ').trim()
+                }
+                ui.tvClipChipLabel.text = if (clip.isImage) {
+                    clip.textContent
+                } else {
+                    clip.textContent.replace('\n', ' ').trim()
                 }
             }
             else -> {
@@ -1105,6 +1174,13 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         lastSettingsRevision = settingsStore.revision.get()
         updateKeyboardAreaVisibility()
         syncFloatingOrDockedCandidates()
+        val hint = if (next == HwBarMode.FLOATING_CURSOR) {
+            if (hasCursorAnchor) "已切换为：动态跟随光标上方"
+            else "已切换为：动态跟随光标上方（当前输入框未提供光标位置时暂驻底部）"
+        } else {
+            "已切换为：原厂底部固定栏"
+        }
+        Toast.makeText(this, hint, Toast.LENGTH_SHORT).show()
     }
 
     private fun openSettingsScreen() {
@@ -1327,7 +1403,7 @@ class LocalImeService : InputMethodService(), CustomKeyboardView.KeyboardActionL
         if (isHardwareKeyboardConnected) {
             ui.tvToolbarStatus.setText(
                 if (currentSettings.hwBarMode == HwBarMode.FLOATING_CURSOR) {
-                    R.string.ime_strip_hint_hw
+                    R.string.ime_strip_hint_hw_floating
                 } else {
                     R.string.ime_strip_hint_hw
                 }

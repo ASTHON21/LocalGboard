@@ -463,6 +463,60 @@ class ImeSettingsStore private constructor(context: Context) {
         revision.incrementAndGet()
     }
 
+    fun setEnableZh(enabled: Boolean) {
+        if (!enabled && !prefs.getBoolean(KEY_ENABLE_EN, true)) return
+        prefs.edit().putBoolean(KEY_ENABLE_ZH, enabled).apply()
+        revision.incrementAndGet()
+    }
+
+    fun setEnableEn(enabled: Boolean) {
+        if (!enabled && !prefs.getBoolean(KEY_ENABLE_ZH, true)) return
+        prefs.edit().putBoolean(KEY_ENABLE_EN, enabled).apply()
+        revision.incrementAndGet()
+    }
+
+    fun setOneHandedMode(mode: OneHandedMode) = putString(KEY_ONE_HANDED, mode.key)
+    fun setKeyboardHeightPercent(percent: Int) = putInt(KEY_KB_HEIGHT, percent.coerceIn(78, 126))
+    fun setHwBarHeightDp(dp: Int) = putInt(KEY_HW_BAR_HEIGHT, dp.coerceIn(36, 58))
+    fun setHwCandidateFontSp(sp: Float) = putFloat(KEY_HW_FONT_SP, sp.coerceIn(13f, 22f))
+    fun setHwBarMode(mode: HwBarMode) = putString(KEY_HW_BAR_MODE, mode.key)
+    fun setHwFloatingScalePercent(percent: Int) = putInt(KEY_HW_FLOAT_SCALE, percent.coerceIn(80, 140))
+    fun setHwShowNumberBadges(show: Boolean) = putBoolean(KEY_HW_NUMBER_BADGES, show)
+    fun setHwLangShortcut(shortcut: HwLangShortcut) = putString(KEY_HW_LANG_SHORTCUT, shortcut.key)
+    fun setHwFloatShortcut(shortcut: HwFloatShortcut) = putString(KEY_HW_FLOAT_SHORTCUT, shortcut.key)
+    fun setCursorWidthDp(widthDp: Float) = putFloat(KEY_CURSOR_WIDTH, widthDp.coerceIn(1f, 5f))
+    fun setCursorColorPreset(preset: CursorColorPreset) = putString(KEY_CURSOR_COLOR, preset.key)
+    fun setCursorBrightness(brightness: CursorBrightness) = putString(KEY_CURSOR_BRIGHTNESS, brightness.key)
+    fun setThemePreset(preset: KeyboardThemePreset) = putString(KEY_THEME_PRESET, preset.key)
+    fun setShowKeyBorder(show: Boolean) = putBoolean(KEY_SHOW_KEY_BORDER, show)
+    fun setAutoCorrect(enabled: Boolean) = putBoolean(KEY_AUTO_CORRECT, enabled)
+    fun setUndoAutoCorrectOnBackspace(enabled: Boolean) = putBoolean(KEY_UNDO_AUTO_CORRECT, enabled)
+    fun setAutoCapitalize(enabled: Boolean) = putBoolean(KEY_AUTO_CAP, enabled)
+    fun setDoubleSpacePeriod(enabled: Boolean) = putBoolean(KEY_DOUBLE_SPACE_PERIOD, enabled)
+    fun setSpellAndGrammarCheck(enabled: Boolean) = putBoolean(KEY_SPELL_CHECK, enabled)
+    fun setClipboardShowInStrip(enabled: Boolean) = putBoolean(KEY_CLIP_IN_STRIP, enabled)
+    fun setEnableSelfLearning(enabled: Boolean) = putBoolean(KEY_SELF_LEARNING, enabled)
+
+    private fun putBoolean(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+        revision.incrementAndGet()
+    }
+
+    private fun putInt(key: String, value: Int) {
+        prefs.edit().putInt(key, value).apply()
+        revision.incrementAndGet()
+    }
+
+    private fun putFloat(key: String, value: Float) {
+        prefs.edit().putFloat(key, value).apply()
+        revision.incrementAndGet()
+    }
+
+    private fun putString(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
+        revision.incrementAndGet()
+    }
+
     companion object {
         const val PREFS_NAME = "local_ime_settings"
         const val CLIPBOARD_EXPIRE_MS = 60L * 60L * 1000L // 1 hour

@@ -16,6 +16,7 @@ import android.text.Editable
 import android.text.Spannable
 import android.text.TextWatcher
 import android.text.style.UnderlineSpan
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -133,8 +134,14 @@ class MainActivity : AppCompatActivity() {
                 editable.removeSpan(span)
             }
             if (enabled && editable.isNotEmpty()) {
+                val composingStart = BaseInputConnection.getComposingSpanStart(editable)
+                val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
+                val hasComposing = composingStart >= 0 && composingEnd > composingStart
                 val ranges = TextCorrectionEngine.findAllIssuesInText(editable)
                 for ((start, end) in ranges) {
+                    if (hasComposing && start < composingEnd && end > composingStart) {
+                        continue
+                    }
                     if (start in 0 until end && end <= editable.length) {
                         editable.setSpan(
                             SpellIssueUnderlineSpan(),

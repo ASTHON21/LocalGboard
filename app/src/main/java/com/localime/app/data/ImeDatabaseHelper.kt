@@ -1386,24 +1386,21 @@ class ImeDatabaseHelper private constructor(
                     val col1 = parts[1].trim()
                     val col2 = parts.getOrNull(2)
 
-                    val firstTradToken = col1.split(Regex("\\s+")).firstOrNull().orEmpty()
-                    if (!isYaml && col2 == null && DictSanitizer.isCleanHanWord(col0, DictSanitizer.MAX_OPENCC_LEN) &&
-                        DictSanitizer.isCleanHanWord(firstTradToken, DictSanitizer.MAX_OPENCC_LEN)
-                    ) {
+                    if (!isYaml && col2 == null) {
                         val occ = DictSanitizer.sanitizeOpenCcEntry(col0, col1)
-                        if (occ == null) {
-                            blocked++
-                        } else if (openCcExists(targetDb, occ.simp)) {
-                            duplicates++
-                        } else {
-                            occStmt.clearBindings()
-                            occStmt.bindString(1, occ.simp)
-                            occStmt.bindString(2, occ.trad)
-                            occStmt.bindLong(3, batchId)
-                            occStmt.executeInsert()
-                            acceptedOpenCc++
+                        if (occ != null) {
+                            if (openCcExists(targetDb, occ.simp)) {
+                                duplicates++
+                            } else {
+                                occStmt.clearBindings()
+                                occStmt.bindString(1, occ.simp)
+                                occStmt.bindString(2, occ.trad)
+                                occStmt.bindLong(3, batchId)
+                                occStmt.executeInsert()
+                                acceptedOpenCc++
+                            }
+                            continue
                         }
-                        continue
                     }
 
                     val freq = DictSanitizer.parseFreqToken(col2)

@@ -31,7 +31,8 @@
     <string name="ime_strip_simp">简</string>
     <string name="ime_strip_trad">繁</string>
     <string name="ime_strip_hint_soft">离线就绪</string>
-    <string name="ime_strip_hint_hw">物理键盘 · 候词模式</string>
+    <string name="ime_strip_hint_hw">物理键盘 · 底部候词</string>
+    <string name="ime_strip_hint_hw_floating">物理键盘 · 跟随光标</string>
     <string name="ime_strip_expand_keyboard">键盘</string>
     <string name="ime_strip_collapse_keyboard">收起</string>
     <string name="ime_expand_candidates_desc">展开或收起全部候选词</string>

@@ -17,18 +17,15 @@
         android:paddingStart="8dp"
         android:paddingEnd="16dp">
 
-        <TextView
+        <ImageButton
             android:id="@+id/btnSettingsBack"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:clickable="true"
             android:contentDescription="@string/settings_back_desc"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="‹"
-            android:textColor="@color/text_primary"
-            android:textSize="28sp" />
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_arrow_back" />
 
         <TextView
             android:id="@+id/tvSettingsTitle"
@@ -55,7 +52,8 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:fillViewport="true">
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls">
 
         <LinearLayout
             android:id="@+id/settingsContent"

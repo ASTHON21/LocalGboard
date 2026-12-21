@@ -5,17 +5,23 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -36,7 +42,11 @@ import com.localime.app.SettingsUiHelper.addSectionLabel
 import com.localime.app.SettingsUiHelper.addSliderRow
 import com.localime.app.SettingsUiHelper.addSwitchRow
 import com.localime.app.SettingsUiHelper.createCard
+import com.localime.app.SettingsUiHelper.createDangerButtonDrawable
+import com.localime.app.SettingsUiHelper.createNeutralRowRipple
+import com.localime.app.SettingsUiHelper.createRippleDrawable
 import com.localime.app.SettingsUiHelper.dp
+import com.localime.app.data.ClipboardItemEntry
 import com.localime.app.data.ClipboardStore
 import com.localime.app.data.CursorBrightness
 import com.localime.app.data.CursorColorPreset
@@ -44,10 +54,10 @@ import com.localime.app.data.HwBarMode
 import com.localime.app.data.HwFloatShortcut
 import com.localime.app.data.HwLangShortcut
 import com.localime.app.data.ImeDatabaseHelper
-import com.localime.app.data.ImeSettings
 import com.localime.app.data.ImeSettingsStore
 import com.localime.app.data.KeyboardThemePreset
 import com.localime.app.data.OneHandedMode
+import com.localime.app.data.PersonalShortcutEntry
 import com.localime.app.data.ThemeCategory
 import com.localime.app.databinding.ActivitySettingsBinding
 import kotlinx.coroutines.CoroutineScope
@@ -78,8 +88,22 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var settingsStore: ImeSettingsStore
     private lateinit var dbHelper: ImeDatabaseHelper
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var currentPage: Page = Page.HOME
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pageInterpolator = DecelerateInterpolator(1.6f)
     private val dateFormat = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+
+    private var currentPage: Page = Page.HOME
+    private var pendingNavRunnable: Runnable? = null
+    private val pendingSliderFlushes = ArrayList<() -> Unit>()
+
+    // Live handles for partial in-place updates (no full-page teardown)
+    private var languagesStatsTv: TextView? = null
+    private var languagesBatchHost: LinearLayout? = null
+    private var clipboardListHost: LinearLayout? = null
+    private val clipboardItems = ArrayList<ClipboardItemEntry>()
+    private val clipboardThumbs = HashMap<Long, Bitmap>()
+    private var dictionaryListHost: LinearLayout? = null
+    private var privacyStatsTv: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,7 +116,8 @@ class SettingsActivity : AppCompatActivity() {
 
         applySystemBarInsets()
 
-        binding.btnSettingsBack.setOnClickListener {
+        binding.btnSettingsBack.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             navigateBack()
         }
 
@@ -102,12 +127,45 @@ class SettingsActivity : AppCompatActivity() {
             }
         })
 
-        renderPage(Page.HOME)
+        renderPage(Page.HOME, animate = false)
+    }
+
+    override fun onPause() {
+        flushPendingSliders()
+        super.onPause()
     }
 
     override fun onDestroy() {
+        cancelPendingNav()
+        flushPendingSliders()
+        binding.settingsContent.animate().cancel()
+        clipboardThumbs.clear()
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    private fun cancelPendingNav() {
+        pendingNavRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingNavRunnable = null
+    }
+
+    private fun flushPendingSliders() {
+        for (flush in pendingSliderFlushes) {
+            flush()
+        }
+    }
+
+    private fun clearPageHandles() {
+        languagesStatsTv = null
+        languagesBatchHost = null
+        clipboardListHost = null
+        dictionaryListHost = null
+        privacyStatsTv = null
+        pendingSliderFlushes.clear()
+        if (currentPage != Page.CLIPBOARD) {
+            clipboardItems.clear()
+            clipboardThumbs.clear()
+        }
     }
 
     private fun applySystemBarInsets() {
@@ -133,17 +191,39 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun navigateBack() {
+        cancelPendingNav()
         if (currentPage == Page.HOME) {
             finish()
         } else {
-            renderPage(Page.HOME)
+            renderPage(Page.HOME, animate = true, fromSubPage = true)
         }
     }
 
-    private fun renderPage(page: Page) {
+    private fun navigateToSubPage(page: Page) {
+        cancelPendingNav()
+        if (currentPage == page) return
+        // Allow the card ripple to bloom visibly before swapping page content
+        val runnable = Runnable {
+            pendingNavRunnable = null
+            if (!isFinishing && !isDestroyed && currentPage != page) {
+                renderPage(page, animate = true, fromSubPage = false)
+            }
+        }
+        pendingNavRunnable = runnable
+        mainHandler.postDelayed(runnable, NAV_RIPPLE_DELAY_MS)
+    }
+
+    private fun renderPage(page: Page, animate: Boolean = true, fromSubPage: Boolean = false) {
+        cancelPendingNav()
+        flushPendingSliders()
+
+        val content = binding.settingsContent
+        content.animate().cancel()
+
         currentPage = page
+        clearPageHandles()
         binding.tvSettingsTitle.text = page.title
-        binding.settingsContent.removeAllViews()
+        content.removeAllViews()
         binding.settingsScrollView.scrollTo(0, 0)
 
         when (page) {
@@ -156,10 +236,21 @@ class SettingsActivity : AppCompatActivity() {
             Page.DICTIONARY -> renderDictionary()
             Page.PRIVACY -> renderPrivacy()
         }
-    }
 
-    private fun updateSettings(transform: (ImeSettings) -> ImeSettings) {
-        settingsStore.update(transform)
+        if (animate) {
+            val offsetPx = dp(this, if (fromSubPage) -6f else 8f).toFloat()
+            content.alpha = 0.45f
+            content.translationY = offsetPx
+            content.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(PAGE_ENTER_ANIM_MS)
+                .setInterpolator(pageInterpolator)
+                .start()
+        } else {
+            content.alpha = 1f
+            content.translationY = 0f
+        }
     }
 
     // ---- HOME ----
@@ -170,37 +261,37 @@ class SettingsActivity : AppCompatActivity() {
         addNavItem(
             container, "语", "1. 语言 (Languages)",
             "已启用：${buildList { if (s.enableZh) add("中文拼音"); if (s.enableEn) add("English") }.joinToString(" / ")} · 词库导入与批次删除"
-        ) { renderPage(Page.LANGUAGES) }
+        ) { navigateToSubPage(Page.LANGUAGES) }
 
         addNavItem(
             container, "偏", "2. 偏好设置 (Preferences)",
             "单手模式(${s.oneHandedMode.label}) · 高度 ${s.keyboardHeightPercent}% · 物理键盘浮动与快捷键 · 光标样式"
-        ) { renderPage(Page.PREFERENCES) }
+        ) { navigateToSubPage(Page.PREFERENCES) }
 
         addNavItem(
             container, "题", "3. 主题 (Theme)",
             "${s.themePreset.label}（${s.themePreset.category.label}） · 按键边框${if (s.showKeyBorder) "开启" else "隐藏"}"
-        ) { renderPage(Page.THEME) }
+        ) { navigateToSubPage(Page.THEME) }
 
         addNavItem(
             container, "校", "4. 文字更正 (Text correction)",
             "自动更正${if (s.autoCorrect) "开启" else "关闭"} · 拼写语法检查${if (s.spellAndGrammarCheck) "开启" else "关闭"}"
-        ) { renderPage(Page.CORRECTION) }
+        ) { navigateToSubPage(Page.CORRECTION) }
 
         addNavItem(
             container, "剪", "5. 剪贴板 (Clipboard)",
             "建议条显示${if (s.clipboardShowInStrip) "开启" else "关闭"} · 未固定 1 小时自动清除"
-        ) { renderPage(Page.CLIPBOARD) }
+        ) { navigateToSubPage(Page.CLIPBOARD) }
 
         addNavItem(
             container, "典", "6. 字典 (Dictionary)",
             "自定义快捷短语（如 dz → 地址，yx → 邮箱）"
-        ) { renderPage(Page.DICTIONARY) }
+        ) { navigateToSubPage(Page.DICTIONARY) }
 
         addNavItem(
             container, "隐", "7. 隐私 (Privacy)",
             "零网络权限 · 防反向渗透隔离 · 自学习${if (s.enableSelfLearning) "开启" else "关闭"}"
-        ) { renderPage(Page.PRIVACY) }
+        ) { navigateToSubPage(Page.PRIVACY) }
     }
 
     // ---- 1. LANGUAGES ----
@@ -210,7 +301,11 @@ class SettingsActivity : AppCompatActivity() {
 
         addSectionLabel(container, "已安装语言与开关", topMarginDp = 4f)
         val langCard = createCard(container, topMarginDp = 6f)
-        addSwitchRow(
+
+        lateinit var zhHandle: SettingsUiHelper.SwitchRowHandle
+        lateinit var enHandle: SettingsUiHelper.SwitchRowHandle
+
+        zhHandle = addSwitchRow(
             langCard,
             "中文（拼音 · zh_CN）",
             "全拼 / 简拼 / 简繁转换 / 词库联想",
@@ -218,13 +313,13 @@ class SettingsActivity : AppCompatActivity() {
         ) { enabled ->
             if (!enabled && !settingsStore.load().enableEn) {
                 toast("至少需保留一种输入语言")
-                renderLanguages()
+                zhHandle.setCheckedSilently(true)
             } else {
-                updateSettings { it.copy(enableZh = enabled) }
+                settingsStore.setEnableZh(enabled)
             }
         }
         addDivider(langCard)
-        addSwitchRow(
+        enHandle = addSwitchRow(
             langCard,
             "English (US · en_US)",
             "标准 QWERTY · 自动大写 / 自动更正支持",
@@ -232,13 +327,14 @@ class SettingsActivity : AppCompatActivity() {
         ) { enabled ->
             if (!enabled && !settingsStore.load().enableZh) {
                 toast("至少需保留一种输入语言")
-                renderLanguages()
+                enHandle.setCheckedSilently(true)
             } else {
-                updateSettings { it.copy(enableEn = enabled) }
+                settingsStore.setEnableEn(enabled)
             }
         }
 
         val statsTv = addInfoText(langCard, "正在读取本地词库详情…", textSizeSp = 12.5f, isBold = true, topMarginDp = 12f)
+        languagesStatsTv = statsTv
         container.addView(langCard)
 
         addSectionLabel(container, "词库导入（自动去重与防投毒）")
@@ -255,7 +351,7 @@ class SettingsActivity : AppCompatActivity() {
             uiScope.launch {
                 val report = withContext(Dispatchers.IO) { dbHelper.sanitizeAndCleanDatabase() }
                 toast("已清理异常 ${report.totalRemoved} 条，修正词频 ${report.clampedFreqCount} 条")
-                renderLanguages()
+                refreshLanguagesDynamic()
             }
         }
         container.addView(importCard)
@@ -264,15 +360,24 @@ class SettingsActivity : AppCompatActivity() {
         val batchContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+        languagesBatchHost = batchContainer
         container.addView(batchContainer)
+
+        refreshLanguagesDynamic()
+    }
+
+    private fun refreshLanguagesDynamic() {
+        val statsTv = languagesStatsTv ?: return
+        val batchContainer = languagesBatchHost ?: return
 
         uiScope.launch {
             val (stats, batches) = withContext(Dispatchers.IO) {
                 dbHelper.getStats() to dbHelper.listImportBatches()
             }
-            if (currentPage != Page.LANGUAGES) return@launch
+            if (currentPage != Page.LANGUAGES || languagesBatchHost !== batchContainer) return@launch
             statsTv.text = "内置+已导入：词条 ${stats.lexiconCount} · 联想 ${stats.bigramCount} · 简繁 ${stats.openCcCount} · 自学习 ${stats.userDictCount} · 快捷短语 ${stats.personalCount}"
 
+            batchContainer.removeAllViews()
             if (batches.isEmpty()) {
                 val emptyCard = createCard(batchContainer, topMarginDp = 6f)
                 addInfoText(emptyCard, "暂无手动导入的词库批次。内置词库与其它数据受保护不会被误删。", topMarginDp = 0f)
@@ -287,7 +392,7 @@ class SettingsActivity : AppCompatActivity() {
                         textSizeSp = 12f
                     )
                     addButton(bCard, "删除此批次（保留其它数据）", isDanger = true, topMarginDp = 8f) {
-                        confirmDeleteBatch(batch.id, batch.sourceName)
+                        confirmDeleteBatch(batch.id, batch.sourceName, bCard)
                     }
                     batchContainer.addView(bCard)
                 }
@@ -295,7 +400,7 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun confirmDeleteBatch(batchId: Long, name: String) {
+    private fun confirmDeleteBatch(batchId: Long, name: String, cardView: View) {
         AlertDialog.Builder(this)
             .setTitle("删除导入批次")
             .setMessage("仅删除「$name」本次导入的词条、联想与简繁记录，内置词库、其它批次与自学习数据完全保留。")
@@ -304,7 +409,9 @@ class SettingsActivity : AppCompatActivity() {
                 uiScope.launch {
                     val removed = withContext(Dispatchers.IO) { dbHelper.deleteImportBatch(batchId) }
                     toast("已删除该批次 $removed 条数据")
-                    renderLanguages()
+                    removeViewWithFade(cardView) {
+                        refreshLanguagesDynamic()
+                    }
                 }
             }
             .show()
@@ -323,8 +430,7 @@ class SettingsActivity : AppCompatActivity() {
             OneHandedMode.entries.map { it.key to it.label },
             s.oneHandedMode.key
         ) { key ->
-            updateSettings { it.copy(oneHandedMode = OneHandedMode.fromKey(key)) }
-            renderPreferences()
+            settingsStore.setOneHandedMode(OneHandedMode.fromKey(key))
         }
         addDivider(softCard)
         addSliderRow(
@@ -334,9 +440,10 @@ class SettingsActivity : AppCompatActivity() {
             min = 78,
             max = 126,
             current = s.keyboardHeightPercent,
-            formatValue = ::formatHeightLabel
+            formatValue = ::formatHeightLabel,
+            flushRegistry = pendingSliderFlushes
         ) { value ->
-            updateSettings { it.copy(keyboardHeightPercent = value) }
+            settingsStore.setKeyboardHeightPercent(value)
         }
         container.addView(softCard)
 
@@ -348,8 +455,7 @@ class SettingsActivity : AppCompatActivity() {
             HwBarMode.entries.map { it.key to it.label },
             s.hwBarMode.key
         ) { key ->
-            updateSettings { it.copy(hwBarMode = HwBarMode.fromKey(key)) }
-            renderPreferences()
+            settingsStore.setHwBarMode(HwBarMode.fromKey(key))
         }
         addDivider(hwCard)
         addSliderRow(
@@ -359,9 +465,10 @@ class SettingsActivity : AppCompatActivity() {
             min = 36,
             max = 58,
             current = s.hwBarHeightDp,
-            formatValue = { "$it dp" }
+            formatValue = { "$it dp" },
+            flushRegistry = pendingSliderFlushes
         ) { value ->
-            updateSettings { it.copy(hwBarHeightDp = value) }
+            settingsStore.setHwBarHeightDp(value)
         }
         addDivider(hwCard)
         addSliderRow(
@@ -371,9 +478,10 @@ class SettingsActivity : AppCompatActivity() {
             min = 13,
             max = 22,
             current = s.hwCandidateFontSp.toInt(),
-            formatValue = { "$it sp" }
+            formatValue = { "$it sp" },
+            flushRegistry = pendingSliderFlushes
         ) { value ->
-            updateSettings { it.copy(hwCandidateFontSp = value.toFloat()) }
+            settingsStore.setHwCandidateFontSp(value.toFloat())
         }
         addDivider(hwCard)
         addSliderRow(
@@ -383,9 +491,10 @@ class SettingsActivity : AppCompatActivity() {
             min = 80,
             max = 140,
             current = s.hwFloatingScalePercent,
-            formatValue = { "$it%" }
+            formatValue = { "$it%" },
+            flushRegistry = pendingSliderFlushes
         ) { value ->
-            updateSettings { it.copy(hwFloatingScalePercent = value) }
+            settingsStore.setHwFloatingScalePercent(value)
         }
         addDivider(hwCard)
         addSwitchRow(
@@ -394,7 +503,7 @@ class SettingsActivity : AppCompatActivity() {
             "仅在输入拼音当下生效；点选后留下的联想词不显示序号，防止误按数字 1 连续选词",
             checked = s.hwShowNumberBadges
         ) { checked ->
-            updateSettings { it.copy(hwShowNumberBadges = checked) }
+            settingsStore.setHwShowNumberBadges(checked)
         }
         container.addView(hwCard)
 
@@ -406,8 +515,7 @@ class SettingsActivity : AppCompatActivity() {
             HwLangShortcut.entries.map { it.key to it.label },
             s.hwLangShortcut.key
         ) { key ->
-            updateSettings { it.copy(hwLangShortcut = HwLangShortcut.fromKey(key)) }
-            renderPreferences()
+            settingsStore.setHwLangShortcut(HwLangShortcut.fromKey(key))
         }
         addDivider(shortcutCard)
         addChipChoiceRow(
@@ -416,8 +524,7 @@ class SettingsActivity : AppCompatActivity() {
             HwFloatShortcut.entries.map { it.key to it.label },
             s.hwFloatShortcut.key
         ) { key ->
-            updateSettings { it.copy(hwFloatShortcut = HwFloatShortcut.fromKey(key)) }
-            renderPreferences()
+            settingsStore.setHwFloatShortcut(HwFloatShortcut.fromKey(key))
         }
         container.addView(shortcutCard)
 
@@ -434,27 +541,44 @@ class SettingsActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.text_primary))
         }
-        val cursorBar = View(this)
+        val cursorBarBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(this@SettingsActivity, 2f).toFloat()
+        }
+        val cursorBarParams = LinearLayout.LayoutParams(
+            dp(this@SettingsActivity, s.cursorWidthDp).coerceAtLeast(2),
+            dp(this@SettingsActivity, 22f)
+        ).apply {
+            marginStart = dp(this@SettingsActivity, 3f)
+        }
+        val cursorBar = View(this).apply {
+            background = cursorBarBg
+            layoutParams = cursorBarParams
+        }
         previewBox.addView(previewText)
         previewBox.addView(cursorBar)
         cursorCard.addView(previewBox)
 
+        var previewWidthDp = s.cursorWidthDp
+        var previewPreset = s.cursorColorPreset
+        var previewBrightness = s.cursorBrightness
+        val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
         fun refreshCursorPreview() {
-            val latest = settingsStore.load()
-            val isNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-            val col = latest.resolveCursorColor(isNight)
-            cursorBar.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(this@SettingsActivity, 2f).toFloat()
-                setColor(col)
+            val col = when (previewBrightness) {
+                CursorBrightness.SOFT -> previewPreset.softColor
+                CursorBrightness.STANDARD -> previewPreset.baseColor
+                CursorBrightness.BRIGHT -> previewPreset.brightColor
+                CursorBrightness.AUTO -> if (isNight) previewPreset.brightColor else previewPreset.baseColor
             }
-            cursorBar.layoutParams = LinearLayout.LayoutParams(
-                dp(this@SettingsActivity, latest.cursorWidthDp).coerceAtLeast(2),
-                dp(this@SettingsActivity, 22f)
-            ).apply {
-                marginStart = dp(this@SettingsActivity, 3f)
+            cursorBarBg.setColor(col)
+            val targetW = dp(this@SettingsActivity, previewWidthDp).coerceAtLeast(2)
+            if (cursorBarParams.width != targetW) {
+                cursorBarParams.width = targetW
+                cursorBar.requestLayout()
             }
+            cursorBar.invalidate()
         }
         refreshCursorPreview()
 
@@ -471,15 +595,22 @@ class SettingsActivity : AppCompatActivity() {
             min = 10,
             max = 50,
             current = (s.cursorWidthDp * 10).toInt(),
-            formatValue = { String.format(Locale.US, "%.1f dp", it / 10f) }
-        ) { value ->
-            updateSettings { it.copy(cursorWidthDp = value / 10f) }
-            refreshCursorPreview()
-        }
+            formatValue = { String.format(Locale.US, "%.1f dp", it / 10f) },
+            flushRegistry = pendingSliderFlushes,
+            onPreview = { value ->
+                previewWidthDp = value / 10f
+                refreshCursorPreview()
+            },
+            onCommit = { value ->
+                previewWidthDp = value / 10f
+                settingsStore.setCursorWidthDp(previewWidthDp)
+            }
+        )
         addDivider(cursorCard)
         addTextColorSwatches(cursorCard, s.cursorColorPreset) { preset ->
-            updateSettings { it.copy(cursorColorPreset = preset) }
-            renderPreferences()
+            previewPreset = preset
+            settingsStore.setCursorColorPreset(preset)
+            refreshCursorPreview()
         }
         addDivider(cursorCard)
         addChipChoiceRow(
@@ -488,12 +619,18 @@ class SettingsActivity : AppCompatActivity() {
             CursorBrightness.entries.map { it.key to it.label },
             s.cursorBrightness.key
         ) { key ->
-            updateSettings { it.copy(cursorBrightness = CursorBrightness.fromKey(key)) }
+            val next = CursorBrightness.fromKey(key)
+            previewBrightness = next
+            settingsStore.setCursorBrightness(next)
             refreshCursorPreview()
-            renderPreferences()
         }
         container.addView(cursorCard)
     }
+
+    private data class SwatchSlot(
+        val preset: CursorColorPreset,
+        val bg: GradientDrawable
+    )
 
     private fun addTextColorSwatches(
         parent: LinearLayout,
@@ -506,6 +643,22 @@ class SettingsActivity : AppCompatActivity() {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.text_primary))
         })
+
+        val selectedBg = ContextCompat.getColor(this, R.color.brand_secondary_bg)
+        val idleBg = ContextCompat.getColor(this, R.color.surface_input)
+        val idleStroke = ContextCompat.getColor(this, R.color.surface_border)
+        val rippleColor = ContextCompat.getColor(this, R.color.ripple_neutral)
+
+        var activePreset = selected
+        val slots = ArrayList<SwatchSlot>(CursorColorPreset.entries.size)
+
+        fun applySwatchStyle(slot: SwatchSlot, isSel: Boolean) {
+            slot.bg.setColor(if (isSel) selectedBg else idleBg)
+            slot.bg.setStroke(
+                dp(this@SettingsActivity, if (isSel) 2f else 1f).coerceAtLeast(1),
+                if (isSel) slot.preset.baseColor else idleStroke
+            )
+        }
 
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -521,26 +674,39 @@ class SettingsActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(this@SettingsActivity, 6f) }
         }
+
         CursorColorPreset.entries.forEachIndexed { idx, preset ->
             val targetRow = if (idx < 3) row1 else row2
-            val isSel = preset == selected
+            val bg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(this@SettingsActivity, 10f).toFloat()
+            }
+            val slot = SwatchSlot(preset, bg)
+            applySwatchStyle(slot, preset == activePreset)
+            slots.add(slot)
+
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(this@SettingsActivity, 42f)
+                minimumHeight = dp(this@SettingsActivity, 48f)
                 setPadding(dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 6f), dp(this@SettingsActivity, 8f), dp(this@SettingsActivity, 6f))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(this@SettingsActivity, 10f).toFloat()
-                    setColor(ContextCompat.getColor(this@SettingsActivity, if (isSel) R.color.brand_secondary_bg else R.color.surface_input))
-                    if (isSel) setStroke(dp(this@SettingsActivity, 1.5f), preset.baseColor)
-                }
+                background = createRippleDrawable(this@SettingsActivity, bg, 10f, rippleColor)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx % 3 > 0) marginStart = dp(this@SettingsActivity, 6f)
                 }
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { onPick(preset) }
+                setOnClickListener { view ->
+                    if (activePreset == preset) return@setOnClickListener
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    val prev = activePreset
+                    activePreset = preset
+                    for (s in slots) {
+                        if (s.preset == prev) applySwatchStyle(s, false)
+                        else if (s.preset == activePreset) applySwatchStyle(s, true)
+                    }
+                    onPick(preset)
+                }
             }
             val dot = View(this).apply {
                 background = GradientDrawable().apply {
@@ -576,9 +742,18 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     // ---- 3. THEME ----
+    private data class ThemeTileSlot(
+        val preset: KeyboardThemePreset,
+        val bg: GradientDrawable,
+        val titleTv: TextView
+    )
+
     private fun renderTheme() {
         val container = binding.settingsContent
         val s = settingsStore.load()
+        val brandPrimary = ContextCompat.getColor(this, R.color.brand_primary)
+        val idleBorder = Color.argb(48, 0, 0, 0)
+        val tileRipple = ContextCompat.getColor(this, R.color.ripple_neutral)
 
         val borderCard = createCard(container, topMarginDp = 4f)
         addSwitchRow(
@@ -587,7 +762,7 @@ class SettingsActivity : AppCompatActivity() {
             "关闭后呈现无边框悬浮按键风格，开启后轮廓更清晰",
             checked = s.showKeyBorder
         ) { checked ->
-            updateSettings { it.copy(showKeyBorder = checked) }
+            settingsStore.setShowKeyBorder(checked)
         }
         addInfoText(
             borderCard,
@@ -595,6 +770,17 @@ class SettingsActivity : AppCompatActivity() {
             topMarginDp = 8f
         )
         container.addView(borderCard)
+
+        var activePreset = s.themePreset
+        val slots = ArrayList<ThemeTileSlot>(KeyboardThemePreset.entries.size)
+
+        fun applyTileStyle(slot: ThemeTileSlot, isSelected: Boolean) {
+            slot.bg.setStroke(
+                dp(this@SettingsActivity, if (isSelected) 2.5f else 1f).coerceAtLeast(1),
+                if (isSelected) brandPrimary else idleBorder
+            )
+            slot.titleTv.text = if (isSelected) "✓ ${slot.preset.label}" else slot.preset.label
+        }
 
         for (category in ThemeCategory.entries) {
             val presets = KeyboardThemePreset.entries.filter { it.category == category }
@@ -612,21 +798,25 @@ class SettingsActivity : AppCompatActivity() {
                     }
                     card.addView(currentRow)
                 }
-                val isSelected = preset == s.themePreset
+                val bg = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(preset.previewStart, preset.previewEnd)
+                ).apply {
+                    cornerRadius = dp(this@SettingsActivity, 12f).toFloat()
+                }
+                val titleTv = TextView(this).apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    setTextColor(preset.textColor)
+                }
+                val slot = ThemeTileSlot(preset, bg, titleTv)
+                applyTileStyle(slot, preset == activePreset)
+                slots.add(slot)
+
                 val tile = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 10f), dp(this@SettingsActivity, 10f))
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        intArrayOf(preset.previewStart, preset.previewEnd)
-                    ).apply {
-                        cornerRadius = dp(this@SettingsActivity, 12f).toFloat()
-                        setStroke(
-                            dp(this@SettingsActivity, if (isSelected) 2.5f else 1f),
-                            if (isSelected) ContextCompat.getColor(this@SettingsActivity, R.color.brand_primary)
-                            else Color.argb(40, 0, 0, 0)
-                        )
-                    }
+                    background = createRippleDrawable(this@SettingsActivity, bg, 12f, tileRipple)
                     minimumHeight = dp(this@SettingsActivity, 68f)
                     gravity = Gravity.BOTTOM
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -634,17 +824,19 @@ class SettingsActivity : AppCompatActivity() {
                     }
                     isClickable = true
                     isFocusable = true
-                    setOnClickListener {
-                        updateSettings { it.copy(themePreset = preset) }
-                        renderTheme()
+                    setOnClickListener { view ->
+                        if (activePreset == preset) return@setOnClickListener
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        val prev = activePreset
+                        activePreset = preset
+                        for (t in slots) {
+                            if (t.preset == prev) applyTileStyle(t, false)
+                            else if (t.preset == activePreset) applyTileStyle(t, true)
+                        }
+                        settingsStore.setThemePreset(preset)
                     }
                 }
-                tile.addView(TextView(this).apply {
-                    text = if (isSelected) "✓ ${preset.label}" else preset.label
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setTextColor(preset.textColor)
-                })
+                tile.addView(titleTv)
                 if (preset.isAnimated) {
                     tile.addView(TextView(this).apply {
                         text = "动态渐变"
@@ -677,28 +869,28 @@ class SettingsActivity : AppCompatActivity() {
             "开启自动更正",
             "英文输入后按空格或标点时自动修正明显拼写错误（如 teh → the）",
             checked = s.autoCorrect
-        ) { checked -> updateSettings { it.copy(autoCorrect = checked) } }
+        ) { checked -> settingsStore.setAutoCorrect(checked) }
         addDivider(card)
         addSwitchRow(
             card,
             "按退格键时撤销自动更正",
             "刚发生自动更正后立刻按退格，可恢复原始输入单词",
             checked = s.undoAutoCorrectOnBackspace
-        ) { checked -> updateSettings { it.copy(undoAutoCorrectOnBackspace = checked) } }
+        ) { checked -> settingsStore.setUndoAutoCorrectOnBackspace(checked) }
         addDivider(card)
         addSwitchRow(
             card,
             "自动大写（句首字母自动大写）",
             "英文模式下在句子开头、换行或句末标点后自动切换首字母大写",
             checked = s.autoCapitalize
-        ) { checked -> updateSettings { it.copy(autoCapitalize = checked) } }
+        ) { checked -> settingsStore.setAutoCapitalize(checked) }
         addDivider(card)
         addSwitchRow(
             card,
             "双击空格输入句号",
             "连续快速按两次空格键，自动替换为英文句号「. 」或中文「。」",
             checked = s.doubleSpacePeriod
-        ) { checked -> updateSettings { it.copy(doubleSpacePeriod = checked) } }
+        ) { checked -> settingsStore.setDoubleSpacePeriod(checked) }
         container.addView(card)
 
         addSectionLabel(container, "拼写与语法检查")
@@ -708,7 +900,7 @@ class SettingsActivity : AppCompatActivity() {
             "拼写与语法检查（下划线 + 一键修正）",
             "离线检测英文拼写错误、重复单词、a/an 冠词搭配、独立小写 i 及中文重复标点，测试区下划线标记并在工具栏提供一键修正",
             checked = s.spellAndGrammarCheck
-        ) { checked -> updateSettings { it.copy(spellAndGrammarCheck = checked) } }
+        ) { checked -> settingsStore.setSpellAndGrammarCheck(checked) }
         container.addView(spellCard)
     }
 
@@ -731,21 +923,21 @@ class SettingsActivity : AppCompatActivity() {
             "在建议条中显示近期复制的文字和图片",
             "复制后唤起键盘时，工具栏显示一键粘贴建议气泡（密码/敏感标记内容自动跳过）",
             checked = s.clipboardShowInStrip
-        ) { checked -> updateSettings { it.copy(clipboardShowInStrip = checked) } }
+        ) { checked -> settingsStore.setClipboardShowInStrip(checked) }
         addButton(tipCard, "读取并保存当前系统剪贴板", isPrimary = true, topMarginDp = 12f) {
             uiScope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     ClipboardStore.captureCurrentPrimaryClip(this@SettingsActivity, dbHelper)
                 }
                 toast(if (ok) "已保存到本地剪贴板" else "当前剪贴板为空或标记为敏感内容")
-                renderClipboard()
+                if (ok) refreshClipboardList()
             }
         }
         addButton(tipCard, "清空所有未固定条目", topMarginDp = 8f) {
             uiScope.launch {
                 val count = withContext(Dispatchers.IO) { dbHelper.clearUnpinnedClipboardItems() }
                 toast("已清理 $count 条未固定内容")
-                renderClipboard()
+                refreshClipboardList()
             }
         }
         addButton(tipCard, "全部清空（含固定条目）", isDanger = true, topMarginDp = 8f) {
@@ -757,7 +949,9 @@ class SettingsActivity : AppCompatActivity() {
                     uiScope.launch {
                         withContext(Dispatchers.IO) { dbHelper.clearAllClipboardItems() }
                         toast("已全部清空")
-                        renderClipboard()
+                        clipboardThumbs.clear()
+                        clipboardItems.clear()
+                        bindClipboardList()
                     }
                 }
                 .show()
@@ -766,117 +960,178 @@ class SettingsActivity : AppCompatActivity() {
 
         addSectionLabel(container, "已保存的剪贴板内容")
         val listHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        clipboardListHost = listHost
         container.addView(listHost)
 
+        refreshClipboardList()
+    }
+
+    private fun refreshClipboardList() {
+        val listHost = clipboardListHost ?: return
         uiScope.launch {
-            val items = withContext(Dispatchers.IO) { dbHelper.listClipboardItems() }
-            if (currentPage != Page.CLIPBOARD) return@launch
-            if (items.isEmpty()) {
-                val empty = createCard(listHost, topMarginDp = 6f)
-                addInfoText(empty, "暂无保存的剪贴板内容。", topMarginDp = 0f)
-                listHost.addView(empty)
-                return@launch
-            }
-            for (item in items) {
-                val card = createCard(listHost, topMarginDp = 8f)
-                if (item.isImage) {
-                    val imgFile = File(item.imagePath)
-                    if (imgFile.exists()) {
-                        val iv = ImageView(this@SettingsActivity).apply {
-                            setImageBitmap(BitmapFactory.decodeFile(imgFile.absolutePath))
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            adjustViewBounds = true
-                            maxHeight = dp(this@SettingsActivity, 140f)
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            )
+            val cachedIds = HashSet(clipboardThumbs.keys)
+            val (items, newThumbs) = withContext(Dispatchers.IO) {
+                val list = dbHelper.listClipboardItems()
+                val decoded = HashMap<Long, Bitmap>()
+                for (item in list) {
+                    if (item.isImage && item.imagePath.isNotBlank() && item.id !in cachedIds) {
+                        val imgFile = File(item.imagePath)
+                        if (imgFile.exists()) {
+                            BitmapFactory.decodeFile(imgFile.absolutePath)?.let { bmp ->
+                                decoded[item.id] = bmp
+                            }
                         }
-                        card.addView(iv)
                     }
-                    addInfoText(card, "🖼 ${item.textContent}", textSizeSp = 13f, isSecondary = false, isBold = true, topMarginDp = 6f)
-                } else {
-                    addInfoText(card, item.textContent, textSizeSp = 14f, isSecondary = false, topMarginDp = 0f)
                 }
+                list to decoded
+            }
+            if (currentPage != Page.CLIPBOARD || clipboardListHost !== listHost) return@launch
+            val aliveIds = items.mapTo(HashSet()) { it.id }
+            clipboardThumbs.keys.retainAll(aliveIds)
+            clipboardThumbs.putAll(newThumbs)
+            clipboardItems.clear()
+            clipboardItems.addAll(items)
+            bindClipboardList()
+        }
+    }
 
-                val meta = if (item.isPinned) {
-                    "📌 已固定 · 不会自动过期"
-                } else {
-                    val remainMin = ((item.expiresAt - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
-                    "未固定 · 约 ${remainMin} 分钟后自动清除"
-                }
-                addInfoText(card, meta, textSizeSp = 11.5f, topMarginDp = 6f)
+    private fun bindClipboardList() {
+        val listHost = clipboardListHost ?: return
+        listHost.removeAllViews()
+        if (clipboardItems.isEmpty()) {
+            val empty = createCard(listHost, topMarginDp = 6f)
+            addInfoText(empty, "暂无保存的剪贴板内容。", topMarginDp = 0f)
+            listHost.addView(empty)
+            return
+        }
+        for (item in clipboardItems) {
+            listHost.addView(buildClipboardCard(listHost, item))
+        }
+    }
 
-                val actionRow = LinearLayout(this@SettingsActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
+    private fun formatClipboardMeta(isPinned: Boolean, expiresAt: Long): String =
+        if (isPinned) {
+            "📌 已固定 · 不会自动过期"
+        } else {
+            val remainMin = ((expiresAt - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+            "未固定 · 约 $remainMin 分钟后自动清除"
+        }
+
+    private fun buildClipboardCard(listHost: LinearLayout, item: ClipboardItemEntry): LinearLayout {
+        val card = createCard(listHost, topMarginDp = 8f)
+        if (item.isImage) {
+            val bmp = clipboardThumbs[item.id]
+            if (bmp != null) {
+                val iv = ImageView(this).apply {
+                    setImageBitmap(bmp)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    adjustViewBounds = true
+                    maxHeight = dp(this@SettingsActivity, 140f)
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(this@SettingsActivity, 8f) }
+                    )
                 }
-                val pinBtn = TextView(this@SettingsActivity).apply {
-                    text = if (item.isPinned) "取消固定" else "固定"
-                    gravity = Gravity.CENTER
-                    minHeight = dp(this@SettingsActivity, 40f)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.brand_secondary_text))
-                    setBackgroundResource(R.drawable.bg_button_secondary)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnClickListener {
-                        uiScope.launch {
-                            withContext(Dispatchers.IO) { dbHelper.setClipboardPinned(item.id, !item.isPinned) }
-                            renderClipboard()
-                        }
-                    }
+                card.addView(iv)
+            }
+            addInfoText(card, "🖼 ${item.textContent}", textSizeSp = 13f, isSecondary = false, isBold = true, topMarginDp = 6f)
+        } else {
+            addInfoText(card, item.textContent, textSizeSp = 14f, isSecondary = false, topMarginDp = 0f)
+        }
+
+        var pinnedState = item.isPinned
+        val metaTv = addInfoText(card, formatClipboardMeta(pinnedState, item.expiresAt), textSizeSp = 11.5f, topMarginDp = 6f)
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(this@SettingsActivity, 8f) }
+        }
+        val pinBtn = TextView(this).apply {
+            text = if (pinnedState) "取消固定" else "固定"
+            gravity = Gravity.CENTER
+            minHeight = dp(this@SettingsActivity, 48f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.brand_secondary_text))
+            setBackgroundResource(R.drawable.bg_button_secondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                val nextPinned = !pinnedState
+                pinnedState = nextPinned
+                val nextExpires = if (nextPinned) 0L else System.currentTimeMillis() + ImeSettingsStore.CLIPBOARD_EXPIRE_MS
+                // Instant in-place visual update — no teleport or bitmap re-decode
+                text = if (nextPinned) "取消固定" else "固定"
+                metaTv.text = formatClipboardMeta(nextPinned, nextExpires)
+                val idx = clipboardItems.indexOfFirst { it.id == item.id }
+                if (idx >= 0) {
+                    clipboardItems[idx] = clipboardItems[idx].copy(isPinned = nextPinned, expiresAt = nextExpires)
                 }
-                actionRow.addView(pinBtn)
-                if (!item.isImage) {
-                    val copyBtn = TextView(this@SettingsActivity).apply {
-                        text = "复制"
-                        gravity = Gravity.CENTER
-                        minHeight = dp(this@SettingsActivity, 40f)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                        setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.brand_secondary_text))
-                        setBackgroundResource(R.drawable.bg_button_secondary)
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            marginStart = dp(this@SettingsActivity, 6f)
-                        }
-                        setOnClickListener {
-                            ClipboardStore.copyTextToSystemClipboard(this@SettingsActivity, item.textContent)
-                            toast("已复制到系统剪贴板")
-                        }
-                    }
-                    actionRow.addView(copyBtn)
+                uiScope.launch(Dispatchers.IO) {
+                    dbHelper.setClipboardPinned(item.id, nextPinned)
                 }
-                val delBtn = TextView(this@SettingsActivity).apply {
-                    text = "删除"
-                    gravity = Gravity.CENTER
-                    minHeight = dp(this@SettingsActivity, 40f)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setTextColor(Color.rgb(0xC5, 0x22, 0x1F))
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(this@SettingsActivity, 10f).toFloat()
-                        setColor(Color.argb(26, 0xC5, 0x22, 0x1F))
-                    }
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginStart = dp(this@SettingsActivity, 6f)
-                    }
-                    setOnClickListener {
-                        uiScope.launch {
-                            withContext(Dispatchers.IO) { dbHelper.deleteClipboardItem(item.id) }
-                            renderClipboard()
-                        }
-                    }
-                }
-                actionRow.addView(delBtn)
-                card.addView(actionRow)
-                listHost.addView(card)
             }
         }
+        actionRow.addView(pinBtn)
+        if (!item.isImage) {
+            val copyBtn = TextView(this).apply {
+                text = "复制"
+                gravity = Gravity.CENTER
+                minHeight = dp(this@SettingsActivity, 48f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.brand_secondary_text))
+                setBackgroundResource(R.drawable.bg_button_secondary)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(this@SettingsActivity, 6f)
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { view ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    ClipboardStore.copyTextToSystemClipboard(this@SettingsActivity, item.textContent)
+                    toast("已复制到系统剪贴板")
+                }
+            }
+            actionRow.addView(copyBtn)
+        }
+        val delBtn = TextView(this).apply {
+            text = "删除"
+            gravity = Gravity.CENTER
+            minHeight = dp(this@SettingsActivity, 48f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.danger_text))
+            background = createDangerButtonDrawable(this@SettingsActivity, 12f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(this@SettingsActivity, 6f)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { view ->
+                if (!view.isEnabled) return@setOnClickListener
+                view.isEnabled = false
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                uiScope.launch {
+                    withContext(Dispatchers.IO) { dbHelper.deleteClipboardItem(item.id) }
+                    clipboardThumbs.remove(item.id)
+                    clipboardItems.removeAll { it.id == item.id }
+                    removeViewWithFade(card) {
+                        if (clipboardItems.isEmpty() && currentPage == Page.CLIPBOARD) {
+                            bindClipboardList()
+                        }
+                    }
+                }
+            }
+        }
+        actionRow.addView(delBtn)
+        card.addView(actionRow)
+        return card
     }
 
     // ---- 6. DICTIONARY ----
@@ -887,7 +1142,7 @@ class SettingsActivity : AppCompatActivity() {
         val formCard = createCard(container, topMarginDp = 6f)
         addInfoText(
             formCard,
-            "设置快捷码（仅支持小写字母/数字/下划线），输入时将自动置顶联想对应完整内容。例如：dz → 家庭住址，yx → 电子邮箱。",
+            "设置快捷码（仅支持 1–16 位英文字母，如 dz、yx），在中文拼音输入时将自动置顶联想对应完整内容。例如：dz → 家庭住址，yx → 电子邮箱。",
             topMarginDp = 0f
         )
 
@@ -923,10 +1178,12 @@ class SettingsActivity : AppCompatActivity() {
             uiScope.launch {
                 val ok = withContext(Dispatchers.IO) { dbHelper.addPersonalShortcut(shortcut, phrase) }
                 if (ok) {
+                    etShortcut.text?.clear()
+                    etPhrase.text?.clear()
                     toast("已添加快捷短语")
-                    renderDictionary()
+                    refreshDictionaryList()
                 } else {
-                    toast("格式无效：快捷码仅限 1–16 位字母/数字/下划线，短语不可为空")
+                    toast("格式无效：快捷码仅限 1–16 位英文字母（a–z），短语不可为空")
                 }
             }
         }
@@ -934,63 +1191,83 @@ class SettingsActivity : AppCompatActivity() {
 
         addSectionLabel(container, "已保存的个人短语")
         val listHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dictionaryListHost = listHost
         container.addView(listHost)
 
+        refreshDictionaryList()
+    }
+
+    private fun refreshDictionaryList() {
+        val listHost = dictionaryListHost ?: return
         uiScope.launch {
             val entries = withContext(Dispatchers.IO) { dbHelper.listPersonalShortcuts() }
-            if (currentPage != Page.DICTIONARY) return@launch
-            if (entries.isEmpty()) {
-                val empty = createCard(listHost, topMarginDp = 6f)
-                addInfoText(empty, "还没有自定义快捷短语，可在上方添加。", topMarginDp = 0f)
-                listHost.addView(empty)
-                return@launch
+            if (currentPage != Page.DICTIONARY || dictionaryListHost !== listHost) return@launch
+            bindDictionaryList(listHost, entries)
+        }
+    }
+
+    private fun bindDictionaryList(listHost: LinearLayout, entries: List<PersonalShortcutEntry>) {
+        listHost.removeAllViews()
+        if (entries.isEmpty()) {
+            val empty = createCard(listHost, topMarginDp = 6f)
+            addInfoText(empty, "还没有自定义快捷短语，可在上方添加。", topMarginDp = 0f)
+            listHost.addView(empty)
+            return
+        }
+        for (entry in entries) {
+            val card = createCard(listHost, topMarginDp = 8f).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-            for (entry in entries) {
-                val card = createCard(listHost, topMarginDp = 8f).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(this@SettingsActivity, 8f)
                 }
-                val col = LinearLayout(this@SettingsActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = dp(this@SettingsActivity, 8f)
-                    }
+            }
+            col.addView(TextView(this).apply {
+                text = entry.shortcut
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.brand_primary))
+            })
+            col.addView(TextView(this).apply {
+                text = entry.phrase
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.text_primary))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(this@SettingsActivity, 2f)
                 }
-                col.addView(TextView(this@SettingsActivity).apply {
-                    text = entry.shortcut
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.brand_primary))
-                })
-                col.addView(TextView(this@SettingsActivity).apply {
-                    text = entry.phrase
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                    setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.text_primary))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(this@SettingsActivity, 2f)
-                    }
-                })
-                val delBtn = TextView(this@SettingsActivity).apply {
-                    text = "删除"
-                    gravity = Gravity.CENTER
-                    minWidth = dp(this@SettingsActivity, 56f)
-                    minHeight = dp(this@SettingsActivity, 44f)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    setTextColor(Color.rgb(0xC5, 0x22, 0x1F))
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        uiScope.launch {
-                            withContext(Dispatchers.IO) { dbHelper.deletePersonalShortcut(entry.id) }
-                            renderDictionary()
+            })
+            val delBtn = TextView(this).apply {
+                text = "删除"
+                gravity = Gravity.CENTER
+                minWidth = dp(this@SettingsActivity, 56f)
+                minHeight = dp(this@SettingsActivity, 48f)
+                setPadding(dp(this@SettingsActivity, 10f), 0, dp(this@SettingsActivity, 10f), 0)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(this@SettingsActivity, R.color.danger_text))
+                background = createNeutralRowRipple(this@SettingsActivity, 10f)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { view ->
+                    if (!view.isEnabled) return@setOnClickListener
+                    view.isEnabled = false
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    uiScope.launch {
+                        withContext(Dispatchers.IO) { dbHelper.deletePersonalShortcut(entry.id) }
+                        removeViewWithFade(card) {
+                            if (listHost.childCount == 0 && currentPage == Page.DICTIONARY) {
+                                bindDictionaryList(listHost, emptyList())
+                            }
                         }
                     }
                 }
-                card.addView(col)
-                card.addView(delBtn)
-                listHost.addView(card)
             }
+            card.addView(col)
+            card.addView(delBtn)
+            listHost.addView(card)
         }
     }
 
@@ -1021,13 +1298,14 @@ class SettingsActivity : AppCompatActivity() {
         addSectionLabel(container, "个性化与自学习数据")
         val controlCard = createCard(container, topMarginDp = 6f)
         val statsTv = addInfoText(controlCard, "正在统计本地自学习词条…", textSizeSp = 13f, isBold = true, topMarginDp = 0f)
+        privacyStatsTv = statsTv
         addDivider(controlCard)
         addSwitchRow(
             controlCard,
             "启用自学习个性化",
             "关闭后将停止记录输入习惯，且候选词不再使用历史自学习权重",
             checked = s.enableSelfLearning
-        ) { checked -> updateSettings { it.copy(enableSelfLearning = checked) } }
+        ) { checked -> settingsStore.setEnableSelfLearning(checked) }
         addButton(controlCard, "删除全部自学习数据", isDanger = true, topMarginDp = 12f) {
             AlertDialog.Builder(this)
                 .setTitle("删除自学习数据")
@@ -1037,18 +1315,42 @@ class SettingsActivity : AppCompatActivity() {
                     uiScope.launch {
                         val removed = withContext(Dispatchers.IO) { dbHelper.clearUserSelfLearningDict() }
                         toast("已删除 $removed 条自学习数据")
-                        renderPrivacy()
+                        refreshPrivacyStats()
                     }
                 }
                 .show()
         }
         container.addView(controlCard)
 
+        refreshPrivacyStats()
+    }
+
+    private fun refreshPrivacyStats() {
+        val statsTv = privacyStatsTv ?: return
         uiScope.launch {
             val stats = withContext(Dispatchers.IO) { dbHelper.getStats() }
-            if (currentPage != Page.PRIVACY) return@launch
+            if (currentPage != Page.PRIVACY || privacyStatsTv !== statsTv) return@launch
             statsTv.text = "当前自学习词条：${stats.userDictCount} · 本地剪贴板：${stats.clipboardCount}（待过期 ${stats.unpinnedClipboardCount}）"
         }
+    }
+
+    private fun removeViewWithFade(view: View, onAfterRemove: (() -> Unit)? = null) {
+        val parent = view.parent as? ViewGroup ?: run {
+            onAfterRemove?.invoke()
+            return
+        }
+        view.animate()
+            .alpha(0f)
+            .translationX(-dp(this, 18f).toFloat())
+            .setDuration(ITEM_REMOVE_ANIM_MS)
+            .setInterpolator(pageInterpolator)
+            .withEndAction {
+                if (view.parent === parent) {
+                    parent.removeView(view)
+                }
+                onAfterRemove?.invoke()
+            }
+            .start()
     }
 
     @Suppress("DEPRECATION")
@@ -1080,7 +1382,7 @@ class SettingsActivity : AppCompatActivity() {
                     toast(
                         "导入完成：新增词条 ${report.acceptedLexicon}，去重 ${report.duplicateCount}，拦截 ${report.blockedCount}"
                     )
-                    if (currentPage == Page.LANGUAGES) renderLanguages()
+                    if (currentPage == Page.LANGUAGES) refreshLanguagesDynamic()
                 }.onFailure { err ->
                     toast("导入失败：${err.message ?: "未知错误"}")
                 }
@@ -1094,5 +1396,8 @@ class SettingsActivity : AppCompatActivity() {
 
     companion object {
         private const val REQ_CODE_IMPORT_DICT = 2001
+        private const val NAV_RIPPLE_DELAY_MS = 55L
+        private const val PAGE_ENTER_ANIM_MS = 120L
+        private const val ITEM_REMOVE_ANIM_MS = 130L
     }
 }
