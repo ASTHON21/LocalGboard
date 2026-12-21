@@ -6,9 +6,16 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.Spannable
+import android.text.TextWatcher
+import android.text.style.UnderlineSpan
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -17,7 +24,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.localime.app.data.ImeDatabaseHelper
+import com.localime.app.data.ImeSettingsStore
 import com.localime.app.databinding.ActivityMainBinding
+import com.localime.app.engine.TextCorrectionEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +38,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var dbHelper: ImeDatabaseHelper
+    private lateinit var settingsStore: ImeSettingsStore
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var isApplyingSpellSpans = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,16 +49,22 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         dbHelper = ImeDatabaseHelper.getInstance(this)
+        settingsStore = ImeSettingsStore.getInstance(this)
 
         applySystemBarInsets()
         bindActions()
+        installSpellUnderlineWatcher()
+        applyCursorStyleToTestEditor()
         updateImeStatus()
         refreshDictStats()
     }
 
     override fun onResume() {
         super.onResume()
+        applyCursorStyleToTestEditor()
+        refreshSpellUnderlines(binding.etTestInput.text)
         updateImeStatus()
+        refreshDictStats()
     }
 
     override fun onDestroy() {
@@ -77,6 +94,64 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyCursorStyleToTestEditor() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val settings = settingsStore.load()
+            val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val density = resources.displayMetrics.density
+            val widthPx = (settings.cursorWidthDp * density).toInt().coerceAtLeast(2)
+            val color = settings.resolveCursorColor(isNight)
+
+            val cursorDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setSize(widthPx, (22f * density).toInt())
+                cornerRadius = (1f * density)
+                setColor(color)
+            }
+            binding.etTestInput.textCursorDrawable = cursorDrawable
+        }
+    }
+
+    private fun installSpellUnderlineWatcher() {
+        binding.etTestInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                refreshSpellUnderlines(s)
+            }
+        })
+    }
+
+    private fun refreshSpellUnderlines(editable: Editable?) {
+        if (editable == null || isApplyingSpellSpans) return
+        val enabled = settingsStore.load().spellAndGrammarCheck
+        isApplyingSpellSpans = true
+        try {
+            val existing = editable.getSpans(0, editable.length, SpellIssueUnderlineSpan::class.java)
+            for (span in existing) {
+                editable.removeSpan(span)
+            }
+            if (enabled && editable.isNotEmpty()) {
+                val ranges = TextCorrectionEngine.findAllIssuesInText(editable)
+                for ((start, end) in ranges) {
+                    if (start in 0 until end && end <= editable.length) {
+                        editable.setSpan(
+                            SpellIssueUnderlineSpan(),
+                            start,
+                            end,
+                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                }
+            }
+        } finally {
+            isApplyingSpellSpans = false
+        }
+    }
+
+    private class SpellIssueUnderlineSpan : UnderlineSpan()
+
     private fun bindActions() {
         binding.btnEnableIme.setOnClickListener {
             openInputMethodSettings()
@@ -84,6 +159,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnSwitchIme.setOnClickListener {
             showInputMethodPicker()
+        }
+
+        binding.btnOpenSettings.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
         }
 
         binding.btnClearTest.setOnClickListener {
@@ -157,6 +236,7 @@ class MainActivity : AppCompatActivity() {
                     report.acceptedLexicon,
                     report.acceptedBigrams,
                     report.acceptedOpenCc,
+                    report.duplicateCount,
                     report.blockedCount
                 )
                 refreshDictStats()

@@ -27,21 +27,21 @@
         android:layout_height="1dp"
         android:visibility="gone" />
 
-    <!-- Area A: Top toolbar / candidate strip (fixed 44dp height) -->
+    <!-- Area A: Top toolbar / candidate strip (height adjustable via Settings) -->
     <FrameLayout
         android:id="@+id/topBarContainer"
         android:layout_width="match_parent"
         android:layout_height="44dp">
 
-        <!-- Default Toolbar (shown when no composing pinyin and no active predictions) -->
+        <!-- Default Toolbar (automatically hidden while typing/composing) -->
         <LinearLayout
             android:id="@+id/toolbarRow"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp">
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp">
 
             <TextView
                 android:id="@+id/btnToolbarLang"
@@ -51,8 +51,8 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:minWidth="48dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:text="@string/ime_strip_mode_zh"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
@@ -61,28 +61,99 @@
                 android:id="@+id/btnToolbarScript"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="4dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
                 android:minWidth="48dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:text="@string/ime_strip_simp"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/tvToolbarStatus"
+            <!-- Middle dynamic suggestion area: Clipboard chip / Spell-fix chip / Status text -->
+            <LinearLayout
+                android:id="@+id/toolbarMiddleSlot"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/ime_strip_hint_soft"
-                android:textSize="12sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/btnClipboardChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:clickable="true"
+                    android:contentDescription="@string/ime_clipboard_chip_desc"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:maxWidth="210dp"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="10dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/ivClipThumb"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_marginEnd="5dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerCrop"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/tvClipChipLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:maxWidth="168dp"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/btnSpellFixChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:maxWidth="220dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tvToolbarStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:paddingStart="4dp"
+                    android:text="@string/ime_strip_hint_soft"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- Settings gear icon (auto-hidden when typing starts because toolbarRow hides) -->
+            <ImageButton
+                android:id="@+id/btnToolbarSettings"
+                android:layout_width="40dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/ime_open_settings_desc"
+                android:padding="10dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_settings_gear" />
 
             <TextView
                 android:id="@+id/btnToggleSoftKeyboard"
@@ -92,9 +163,9 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:minWidth="48dp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:minWidth="44dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
                 android:text="@string/ime_strip_expand_keyboard"
                 android:textSize="12sp"
                 android:textStyle="bold"
@@ -108,9 +179,9 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:minWidth="48dp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:minWidth="44dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
                 android:text="@string/ime_strip_collapse_keyboard"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -162,16 +233,97 @@
         android:layout_width="match_parent"
         android:layout_height="1dp" />
 
-    <!-- Area B: Keyboard main container -->
+    <!-- Area B: Keyboard main container (supports one-handed left/right dock) -->
     <FrameLayout
         android:id="@+id/keyboardMainContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <com.localime.app.ui.CustomKeyboardView
-            android:id="@+id/customKeyboardView"
+        <LinearLayout
+            android:id="@+id/oneHandedRow"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <!-- Slim side dock shown on the opposite side in one-handed mode -->
+            <LinearLayout
+                android:id="@+id/oneHandedDockLeft"
+                android:layout_width="56dp"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/btnDockSwapRight"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/ime_one_hand_swap_desc"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="⇄"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnDockExpandFromLeft"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/ime_one_hand_expand_desc"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="⤢"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <com.localime.app.ui.CustomKeyboardView
+                android:id="@+id/customKeyboardView"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1" />
+
+            <LinearLayout
+                android:id="@+id/oneHandedDockRight"
+                android:layout_width="56dp"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/btnDockSwapLeft"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/ime_one_hand_swap_desc"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="⇄"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnDockExpandFromRight"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/ime_one_hand_expand_desc"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="⤢"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- Overlay panel for expanded 4-column candidate grid -->
         <FrameLayout

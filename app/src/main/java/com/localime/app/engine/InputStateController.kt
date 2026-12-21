@@ -78,11 +78,15 @@ class InputStateController(
     }
 
     /** Pure background-safe decode operating only on an immutable snapshot. */
-    fun decodeSnapshot(rawSnapshot: String, traditionalSnapshot: Boolean): DecodeResult {
+    fun decodeSnapshot(
+        rawSnapshot: String,
+        traditionalSnapshot: Boolean,
+        enableSelfLearning: Boolean = true
+    ): DecodeResult {
         if (rawSnapshot.isEmpty()) {
             return DecodeResult("", emptyList())
         }
-        return decoderEngine.decode(rawSnapshot, traditionalSnapshot)
+        return decoderEngine.decode(rawSnapshot, traditionalSnapshot, enableSelfLearning)
     }
 
     /** Applies a background decode result on the main thread if the snapshot is still fresh. */
@@ -118,6 +122,19 @@ class InputStateController(
                 predictSeedWord = candidate.rawSimpWord,
                 isTraditional = tradSnapshot,
                 wasPredictionItem = true
+            )
+        }
+
+        if (candidate.sourceType == CandidateSourceType.PERSONAL_SHORTCUT) {
+            clear()
+            return PendingSelectionCommit(
+                committedText = committedText,
+                remainingPinyin = "",
+                learnWord = null,
+                learnPinyin = null,
+                predictSeedWord = null,
+                isTraditional = tradSnapshot,
+                wasPredictionItem = false
             )
         }
 
@@ -167,8 +184,14 @@ class InputStateController(
     }
 
     /** Background-safe persistence & bigram next-word lookup. */
-    fun persistAndPredict(pending: PendingSelectionCommit): List<Candidate> {
-        if (!pending.learnWord.isNullOrEmpty() && !pending.learnPinyin.isNullOrEmpty()) {
+    fun persistAndPredict(
+        pending: PendingSelectionCommit,
+        allowSelfLearning: Boolean = true
+    ): List<Candidate> {
+        if (allowSelfLearning &&
+            !pending.learnWord.isNullOrEmpty() &&
+            !pending.learnPinyin.isNullOrEmpty()
+        ) {
             decoderEngine.recordSelection(pending.learnWord, pending.learnPinyin)
         }
         val seed = pending.predictSeedWord ?: return emptyList()

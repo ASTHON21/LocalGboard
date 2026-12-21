@@ -8,6 +8,7 @@ import kotlin.math.exp
 import kotlin.math.ln
 
 enum class CandidateSourceType {
+    PERSONAL_SHORTCUT,
     USER_DICT,
     EXACT,
     PREFIX,
@@ -50,13 +51,17 @@ class PinyinDecoderEngine(
         decodeCache.evictAll()
     }
 
-    fun decode(rawPinyin: String, isTraditional: Boolean): DecodeResult {
+    fun decode(
+        rawPinyin: String,
+        isTraditional: Boolean,
+        enableSelfLearning: Boolean = true
+    ): DecodeResult {
         val normalized = DictSanitizer.normalizeRawPinyinInput(rawPinyin)
         if (normalized.isEmpty()) {
             return DecodeResult(displayPinyin = "", candidates = emptyList())
         }
 
-        val cacheKey = "${if (isTraditional) '1' else '0'}:$normalized"
+        val cacheKey = "${if (isTraditional) '1' else '0'}:${if (enableSelfLearning) '1' else '0'}:$normalized"
         decodeCache.get(cacheKey)?.let { return it }
 
         val splits = PinyinSplitter.split(normalized)
@@ -70,28 +75,58 @@ class PinyinDecoderEngine(
         val nowMs = System.currentTimeMillis()
         val rankedMap = LinkedHashMap<String, Candidate>()
 
-        // 1. User self-learning dictionary (weighted by freq * recency)
-        val userExactEntries = dbHelper.queryUserDictByPinyinKey(normalized, limit = 10)
-        val userAbbrEntries = if (normalized.length in 1..6) {
-            dbHelper.queryUserDictByAbbr(normalized, limit = 6)
-        } else {
-            emptyList()
-        }
-        val userSorted = (userExactEntries + userAbbrEntries)
-            .distinctBy { it.word to it.pinyin }
-            .sortedByDescending { computeUserWeight(it.freq, it.lastUsed, nowMs) }
-
-        for (entry in userSorted) {
-            val weight = computeUserWeight(entry.freq, entry.lastUsed, nowMs)
-            addCandidate(
+        // 0. Personal dictionary / custom shortcut phrases (e.g. "dz" -> address, "yx" -> email)
+        val personalExact = dbHelper.queryPersonalShortcutsExact(normalized, limit = 8)
+        for ((idx, entry) in personalExact.withIndex()) {
+            addRawCandidate(
                 rankedMap,
-                word = entry.word,
-                pinyin = entry.pinyin,
+                displayWord = entry.phrase,
+                rawSimpWord = entry.phrase,
+                pinyin = entry.shortcut,
                 matchedLen = normalized.length,
-                sourceType = CandidateSourceType.USER_DICT,
-                score = USER_DICT_BASE_SCORE + weight,
-                isTraditional = isTraditional
+                sourceType = CandidateSourceType.PERSONAL_SHORTCUT,
+                score = PERSONAL_BASE_SCORE + (100 - idx)
             )
+        }
+        if (normalized.length in 1..10) {
+            val personalPrefix = dbHelper.queryPersonalShortcutsPrefix(normalized, limit = 4)
+            for ((idx, entry) in personalPrefix.withIndex()) {
+                addRawCandidate(
+                    rankedMap,
+                    displayWord = entry.phrase,
+                    rawSimpWord = entry.phrase,
+                    pinyin = entry.shortcut,
+                    matchedLen = normalized.length,
+                    sourceType = CandidateSourceType.PERSONAL_SHORTCUT,
+                    score = PERSONAL_BASE_SCORE - 500 + (50 - idx)
+                )
+            }
+        }
+
+        // 1. User self-learning dictionary (weighted by freq * recency; skipped if privacy toggle OFF)
+        if (enableSelfLearning) {
+            val userExactEntries = dbHelper.queryUserDictByPinyinKey(normalized, limit = 10)
+            val userAbbrEntries = if (normalized.length in 1..6) {
+                dbHelper.queryUserDictByAbbr(normalized, limit = 6)
+            } else {
+                emptyList()
+            }
+            val userSorted = (userExactEntries + userAbbrEntries)
+                .distinctBy { it.word to it.pinyin }
+                .sortedByDescending { computeUserWeight(it.freq, it.lastUsed, nowMs) }
+
+            for (entry in userSorted) {
+                val weight = computeUserWeight(entry.freq, entry.lastUsed, nowMs)
+                addCandidate(
+                    rankedMap,
+                    word = entry.word,
+                    pinyin = entry.pinyin,
+                    matchedLen = normalized.length,
+                    sourceType = CandidateSourceType.USER_DICT,
+                    score = USER_DICT_BASE_SCORE + weight,
+                    isTraditional = isTraditional
+                )
+            }
         }
 
         // 2. Exact full-pinyin matches from lexicon (high-frequency real words come FIRST)
@@ -152,17 +187,19 @@ class PinyinDecoderEngine(
                     firstPrefix.append(primaryTokens[k])
                 }
                 val prefixKey = firstPrefix.toString()
-                val partialUser = dbHelper.queryUserDictByPinyinKey(prefixKey, limit = 3)
-                for (entry in partialUser) {
-                    addCandidate(
-                        rankedMap,
-                        word = entry.word,
-                        pinyin = entry.pinyin,
-                        matchedLen = prefixKey.length,
-                        sourceType = CandidateSourceType.PARTIAL_EXACT,
-                        score = PARTIAL_USER_BASE_SCORE + computeUserWeight(entry.freq, entry.lastUsed, nowMs),
-                        isTraditional = isTraditional
-                    )
+                if (enableSelfLearning) {
+                    val partialUser = dbHelper.queryUserDictByPinyinKey(prefixKey, limit = 3)
+                    for (entry in partialUser) {
+                        addCandidate(
+                            rankedMap,
+                            word = entry.word,
+                            pinyin = entry.pinyin,
+                            matchedLen = prefixKey.length,
+                            sourceType = CandidateSourceType.PARTIAL_EXACT,
+                            score = PARTIAL_USER_BASE_SCORE + computeUserWeight(entry.freq, entry.lastUsed, nowMs),
+                            isTraditional = isTraditional
+                        )
+                    }
                 }
                 val partialExact = dbHelper.queryExactByPinyinKey(prefixKey, limit = 6)
                 for (entry in partialExact) {
@@ -382,7 +419,35 @@ class PinyinDecoderEngine(
         )
     }
 
+    private fun addRawCandidate(
+        map: LinkedHashMap<String, Candidate>,
+        displayWord: String,
+        rawSimpWord: String,
+        pinyin: String,
+        matchedLen: Int,
+        sourceType: CandidateSourceType,
+        score: Double
+    ) {
+        val existing = map[displayWord]
+        if (existing != null) {
+            val newRank = priorityRank(sourceType)
+            val oldRank = priorityRank(existing.sourceType)
+            if (newRank < oldRank || (newRank == oldRank && score <= existing.score)) {
+                return
+            }
+        }
+        map[displayWord] = Candidate(
+            displayWord = displayWord,
+            rawSimpWord = rawSimpWord,
+            matchedPinyinLength = matchedLen,
+            sourceType = sourceType,
+            pinyin = pinyin,
+            score = score
+        )
+    }
+
     private fun priorityRank(type: CandidateSourceType): Int = when (type) {
+        CandidateSourceType.PERSONAL_SHORTCUT -> 7
         CandidateSourceType.USER_DICT -> 6
         CandidateSourceType.EXACT -> 5
         CandidateSourceType.SENTENCE -> 4
@@ -402,6 +467,7 @@ class PinyinDecoderEngine(
         private const val BEAM_WIDTH = 4
         private const val MILLIS_PER_DAY = 86_400_000.0
 
+        private const val PERSONAL_BASE_SCORE = 9_000_000.0
         private const val USER_DICT_BASE_SCORE = 6_000_000.0
         private const val EXACT_BASE_SCORE = 4_000_000.0
         private const val SENTENCE_BASE_SCORE = 3_000_000.0

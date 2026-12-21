@@ -1,9 +1,11 @@
 // File: app/src/main/java/com/localime/app/ui/CustomKeyboardView.kt
 package com.localime.app.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -19,10 +21,13 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.widget.PopupWindow
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class CustomKeyboardView @JvmOverloads constructor(
     context: Context,
@@ -126,8 +131,13 @@ class CustomKeyboardView @JvmOverloads constructor(
     private var actionListener: KeyboardActionListener? = null
 
     private var cornerRadiusPx: Float = theme.keyCornerRadiusDp * density
+    private var heightScale: Float = 1.0f
     private var normalKeyShader: LinearGradient? = null
     private var funcKeyShader: LinearGradient? = null
+    private var bgGradientShader: LinearGradient? = null
+    private val bgGradientMatrix = Matrix()
+    private var gradientPhase: Float = 0f
+    private var gradientAnimator: ValueAnimator? = null
 
     // Touch & gesture state
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -188,6 +198,13 @@ class CustomKeyboardView @JvmOverloads constructor(
 
     fun getShiftState(): ShiftState = shiftState
 
+    fun setShiftState(state: ShiftState) {
+        if (shiftState != state) {
+            shiftState = state
+            invalidate()
+        }
+    }
+
     fun setLayout(type: KeyboardLayoutType) {
         if (currentLayoutType == type) return
         cancelActiveGestures()
@@ -212,11 +229,20 @@ class CustomKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun setHeightScale(percent: Int) {
+        val clamped = percent.coerceIn(78, 126) / 100f
+        if (abs(clamped - heightScale) > 0.005f) {
+            heightScale = clamped
+            requestLayout()
+        }
+    }
+
     fun updateTheme(newTheme: KeyboardTheme) {
         theme = newTheme
         cornerRadiusPx = newTheme.keyCornerRadiusDp * density
         applyThemeColors()
-        rebuildShaders(height)
+        rebuildShaders(width, height)
+        updateGradientAnimationState()
         invalidate()
     }
 
@@ -235,13 +261,31 @@ class CustomKeyboardView @JvmOverloads constructor(
         previewTextView?.setTextColor(theme.popupTextColor)
     }
 
-    private fun rebuildShaders(viewHeight: Int) {
+    private fun rebuildShaders(viewWidth: Int, viewHeight: Int) {
         if (viewHeight <= 0) return
+        val w = viewWidth.coerceAtLeast(1).toFloat()
+        val h = viewHeight.toFloat()
+
+        val gradColors = theme.bgGradientColors
+        bgGradientShader = if (gradColors.size >= 2) {
+            LinearGradient(
+                0f,
+                0f,
+                w,
+                h,
+                gradColors,
+                null,
+                Shader.TileMode.MIRROR
+            )
+        } else {
+            null
+        }
+
         sheenPaint.shader = LinearGradient(
             0f,
             0f,
             0f,
-            viewHeight.toFloat(),
+            h,
             theme.backgroundSheenTop,
             theme.backgroundSheenBottom,
             Shader.TileMode.CLAMP
@@ -267,12 +311,37 @@ class CustomKeyboardView @JvmOverloads constructor(
         )
     }
 
+    private fun updateGradientAnimationState() {
+        val shouldRun = theme.isAnimatedGradient && isAttachedToWindow && visibility == View.VISIBLE
+        if (shouldRun) {
+            if (gradientAnimator == null) {
+                gradientAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 7500L
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.RESTART
+                    interpolator = LinearInterpolator()
+                    addUpdateListener { anim ->
+                        gradientPhase = anim.animatedValue as Float
+                        invalidate()
+                    }
+                }
+            }
+            if (gradientAnimator?.isStarted == false) {
+                gradientAnimator?.start()
+            }
+        } else {
+            gradientAnimator?.cancel()
+            gradientAnimator = null
+            gradientPhase = 0f
+        }
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredWidth = MeasureSpec.getSize(widthMeasureSpec)
         val isLandscape = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val heightDp = if (isLandscape) KEYBOARD_HEIGHT_LANDSCAPE_DP else KEYBOARD_HEIGHT_PORTRAIT_DP
-        val desiredHeight = (heightDp * density).roundToInt()
+        val baseHeightDp = if (isLandscape) KEYBOARD_HEIGHT_LANDSCAPE_DP else KEYBOARD_HEIGHT_PORTRAIT_DP
+        val desiredHeight = (baseHeightDp * heightScale * density).roundToInt()
 
         val finalHeight = resolveSize(desiredHeight, heightMeasureSpec)
         setMeasuredDimension(desiredWidth, finalHeight)
@@ -280,7 +349,7 @@ class CustomKeyboardView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        rebuildShaders(h)
+        rebuildShaders(w, h)
         recomputeKeyRects(w, h)
     }
 
@@ -342,8 +411,27 @@ class CustomKeyboardView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        // 1. Frosted glass base + ambient sheen
+        // 1. Rich solid / multi-stop gradient / animated flowing background
+        val shader = bgGradientShader
+        if (shader != null) {
+            if (theme.isAnimatedGradient) {
+                val angle = (gradientPhase * 2.0 * Math.PI).toFloat()
+                val shiftX = cos(angle) * width * 0.65f
+                val shiftY = sin(angle) * height * 0.55f
+                bgGradientMatrix.reset()
+                bgGradientMatrix.setTranslate(shiftX, shiftY)
+                shader.setLocalMatrix(bgGradientMatrix)
+            } else {
+                bgGradientMatrix.reset()
+                shader.setLocalMatrix(bgGradientMatrix)
+            }
+            bgPaint.shader = shader
+        } else {
+            bgPaint.shader = null
+            bgPaint.color = theme.backgroundColor
+        }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        bgPaint.shader = null
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), sheenPaint)
         canvas.drawLine(0f, 0.5f, width.toFloat(), 0.5f, dividerPaint)
 
@@ -402,15 +490,17 @@ class CustomKeyboardView @JvmOverloads constructor(
         canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, keyPaint)
         keyPaint.shader = null
 
-        // Outer hairline border + specular top glass highlight
-        canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, borderPaint)
-        canvas.drawLine(
-            rect.left + cornerRadiusPx,
-            rect.top + topHighlightInsetPx,
-            rect.right - cornerRadiusPx,
-            rect.top + topHighlightInsetPx,
-            topRimPaint
-        )
+        // Outer hairline border + specular top glass highlight (user-toggleable)
+        if (theme.showKeyBorder) {
+            canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, borderPaint)
+            canvas.drawLine(
+                rect.left + cornerRadiusPx,
+                rect.top + topHighlightInsetPx,
+                rect.right - cornerRadiusPx,
+                rect.top + topHighlightInsetPx,
+                topRimPaint
+            )
+        }
 
         // Foreground label or vector icon
         val contentColor = if (isAccentEnter || isShiftActive) theme.accentKeyTextColor else theme.textColor
@@ -947,7 +1037,19 @@ class CustomKeyboardView @JvmOverloads constructor(
         backspaceRepeatCount = 0
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateGradientAnimationState()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        updateGradientAnimationState()
+    }
+
     override fun onDetachedFromWindow() {
+        gradientAnimator?.cancel()
+        gradientAnimator = null
         cancelActiveGestures()
         super.onDetachedFromWindow()
     }

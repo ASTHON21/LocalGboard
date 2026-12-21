@@ -3,6 +3,7 @@ package com.localime.app.ui
 
 import android.content.res.Configuration
 import android.graphics.Color
+import com.localime.app.data.KeyboardThemePreset
 
 data class KeyboardTheme(
     val isDark: Boolean,
@@ -10,6 +11,9 @@ data class KeyboardTheme(
     val backgroundColor: Int,
     val backgroundSheenTop: Int,
     val backgroundSheenBottom: Int,
+    val bgGradientColors: IntArray,
+    val isAnimatedGradient: Boolean,
+    val showKeyBorder: Boolean,
     val topDividerColor: Int,
     val keyBgColor: Int,
     val keyBgHighlightColor: Int,
@@ -31,138 +35,85 @@ data class KeyboardTheme(
     val stripBgColor: Int,
     val stripBadgeBgColor: Int,
     val stripBadgeTextColor: Int,
-    val keyCornerRadiusDp: Float = 6f
+    val keyCornerRadiusDp: Float = 7f
 ) {
     companion object {
-        // Gboard Material Light base palette: bg #ECEFF1, key #FFFFFF, func #D8DDE3, text #1F1F1F
-        fun light(glassBlurActive: Boolean = false): KeyboardTheme {
-            return if (glassBlurActive) {
-                KeyboardTheme(
-                    isDark = false,
-                    isGlassBlurActive = true,
-                    backgroundColor = Color.argb(184, 0xEC, 0xEF, 0xF1),
-                    backgroundSheenTop = Color.argb(96, 0xFF, 0xFF, 0xFF),
-                    backgroundSheenBottom = Color.argb(32, 0xCF, 0xD8, 0xDC),
-                    topDividerColor = Color.argb(165, 0xFF, 0xFF, 0xFF),
-                    keyBgColor = Color.argb(216, 0xFF, 0xFF, 0xFF),
-                    keyBgHighlightColor = Color.argb(242, 0xFF, 0xFF, 0xFF),
-                    keyPressedColor = Color.argb(235, 0xD0, 0xD7, 0xDE),
-                    funcKeyBgColor = Color.argb(188, 0xD8, 0xDD, 0xE3),
-                    funcKeyBgHighlightColor = Color.argb(216, 0xE6, 0xEB, 0xF0),
-                    funcKeyPressedColor = Color.argb(228, 0xC1, 0xC9, 0xD2),
-                    accentKeyBgColor = Color.argb(238, 0x1A, 0x73, 0xE8),
-                    accentKeyPressedColor = Color.argb(248, 0x15, 0x58, 0xB0),
-                    accentKeyTextColor = Color.WHITE,
-                    keyBorderTopColor = Color.argb(210, 0xFF, 0xFF, 0xFF),
-                    keyBorderOuterColor = Color.argb(46, 0x1F, 0x29, 0x37),
-                    keyShadowColor = Color.argb(44, 0x0F, 0x17, 0x2A),
-                    textColor = Color.rgb(0x1F, 0x1F, 0x1F),
-                    secondaryTextColor = Color.argb(175, 0x3C, 0x40, 0x43),
-                    popupBgColor = Color.argb(242, 0xFF, 0xFF, 0xFF),
-                    popupBorderColor = Color.argb(190, 0xFF, 0xFF, 0xFF),
-                    popupTextColor = Color.rgb(0x1F, 0x1F, 0x1F),
-                    stripBgColor = Color.argb(196, 0xEC, 0xEF, 0xF1),
-                    stripBadgeBgColor = Color.argb(210, 0xFF, 0xFF, 0xFF),
-                    stripBadgeTextColor = Color.rgb(0x1A, 0x73, 0xE8),
-                    keyCornerRadiusDp = 6f
-                )
+        fun fromPreset(
+            preset: KeyboardThemePreset,
+            showKeyBorder: Boolean = true,
+            glassBlurActive: Boolean = false
+        ): KeyboardTheme {
+            val isDark = preset.isDark
+            val bgPrimary = preset.gradientColors.firstOrNull() ?: Color.rgb(0xDE, 0xE5, 0xEC)
+            val keyHighlight = shiftBrightness(preset.keyBaseColor, if (isDark) 0.08f else 0.04f)
+            val funcHighlight = shiftBrightness(preset.funcKeyBaseColor, if (isDark) 0.06f else 0.04f)
+            val keyPressed = shiftBrightness(preset.keyBaseColor, if (isDark) 0.16f else -0.10f)
+            val funcPressed = shiftBrightness(preset.funcKeyBaseColor, if (isDark) 0.15f else -0.11f)
+            val accentPressed = shiftBrightness(preset.accentColor, -0.12f)
+            val accentText = if (isColorLight(preset.accentColor)) Color.rgb(0x12, 0x1A, 0x26) else Color.rgb(0xF6, 0xF8, 0xFB)
+
+            val outerBorder = if (showKeyBorder) {
+                if (isDark) Color.argb(68, 0xFF, 0xFF, 0xFF) else Color.argb(54, 0x1F, 0x29, 0x37)
             } else {
-                KeyboardTheme(
-                    isDark = false,
-                    isGlassBlurActive = false,
-                    backgroundColor = Color.argb(242, 0xEC, 0xEF, 0xF1),
-                    backgroundSheenTop = Color.argb(88, 0xFF, 0xFF, 0xFF),
-                    backgroundSheenBottom = Color.argb(24, 0xD8, 0xDD, 0xE3),
-                    topDividerColor = Color.argb(180, 0xFF, 0xFF, 0xFF),
-                    keyBgColor = Color.rgb(0xFF, 0xFF, 0xFF),
-                    keyBgHighlightColor = Color.rgb(0xFF, 0xFF, 0xFF),
-                    keyPressedColor = Color.rgb(0xD8, 0xDD, 0xE3),
-                    funcKeyBgColor = Color.rgb(0xD8, 0xDD, 0xE3),
-                    funcKeyBgHighlightColor = Color.rgb(0xE4, 0xE8, 0xED),
-                    funcKeyPressedColor = Color.rgb(0xC3, 0xCB, 0xD4),
-                    accentKeyBgColor = Color.rgb(0x1A, 0x73, 0xE8),
-                    accentKeyPressedColor = Color.rgb(0x15, 0x58, 0xB0),
-                    accentKeyTextColor = Color.WHITE,
-                    keyBorderTopColor = Color.argb(220, 0xFF, 0xFF, 0xFF),
-                    keyBorderOuterColor = Color.argb(32, 0x1F, 0x29, 0x37),
-                    keyShadowColor = Color.argb(48, 0x0F, 0x17, 0x2A),
-                    textColor = Color.rgb(0x1F, 0x1F, 0x1F),
-                    secondaryTextColor = Color.rgb(0x5F, 0x63, 0x68),
-                    popupBgColor = Color.argb(248, 0xFF, 0xFF, 0xFF),
-                    popupBorderColor = Color.argb(60, 0x1F, 0x29, 0x37),
-                    popupTextColor = Color.rgb(0x1F, 0x1F, 0x1F),
-                    stripBgColor = Color.argb(244, 0xEC, 0xEF, 0xF1),
-                    stripBadgeBgColor = Color.rgb(0xFF, 0xFF, 0xFF),
-                    stripBadgeTextColor = Color.rgb(0x1A, 0x73, 0xE8),
-                    keyCornerRadiusDp = 6f
-                )
+                Color.TRANSPARENT
             }
+            val topRim = if (showKeyBorder) {
+                if (isDark) Color.argb(64, 0xFF, 0xFF, 0xFF) else Color.argb(175, 0xF8, 0xFA, 0xFC)
+            } else {
+                Color.TRANSPARENT
+            }
+
+            val stripBg = Color.argb(
+                if (glassBlurActive) 204 else 244,
+                Color.red(bgPrimary),
+                Color.green(bgPrimary),
+                Color.blue(bgPrimary)
+            )
+            val popupBg = if (isDark) {
+                Color.argb(246, 0x2C, 0x31, 0x3E)
+            } else {
+                Color.argb(246, 0xEA, 0xEF, 0xF4)
+            }
+
+            return KeyboardTheme(
+                isDark = isDark,
+                isGlassBlurActive = glassBlurActive,
+                backgroundColor = bgPrimary,
+                backgroundSheenTop = if (isDark) Color.argb(28, 0xFF, 0xFF, 0xFF) else Color.argb(52, 0xF8, 0xFA, 0xFC),
+                backgroundSheenBottom = if (isDark) Color.argb(30, 0x00, 0x00, 0x00) else Color.argb(24, 0x64, 0x74, 0x8B),
+                bgGradientColors = preset.gradientColors,
+                isAnimatedGradient = preset.isAnimated,
+                showKeyBorder = showKeyBorder,
+                topDividerColor = if (isDark) Color.argb(46, 0xFF, 0xFF, 0xFF) else Color.argb(44, 0x1F, 0x29, 0x37),
+                keyBgColor = preset.keyBaseColor,
+                keyBgHighlightColor = keyHighlight,
+                keyPressedColor = keyPressed,
+                funcKeyBgColor = preset.funcKeyBaseColor,
+                funcKeyBgHighlightColor = funcHighlight,
+                funcKeyPressedColor = funcPressed,
+                accentKeyBgColor = preset.accentColor,
+                accentKeyPressedColor = accentPressed,
+                accentKeyTextColor = accentText,
+                keyBorderTopColor = topRim,
+                keyBorderOuterColor = outerBorder,
+                keyShadowColor = if (isDark) Color.argb(96, 0x00, 0x00, 0x00) else Color.argb(42, 0x0F, 0x17, 0x2A),
+                textColor = preset.textColor,
+                secondaryTextColor = preset.secondaryTextColor,
+                popupBgColor = popupBg,
+                popupBorderColor = if (isDark) Color.argb(72, 0xFF, 0xFF, 0xFF) else Color.argb(66, 0x1F, 0x29, 0x37),
+                popupTextColor = preset.textColor,
+                stripBgColor = stripBg,
+                stripBadgeBgColor = preset.keyBaseColor,
+                stripBadgeTextColor = preset.accentColor,
+                keyCornerRadiusDp = 7f
+            )
         }
 
-        // Gboard Material Dark base palette: bg #1B1C1E, key #2D2F31, func #232527, text #E8EAED
-        fun dark(glassBlurActive: Boolean = false): KeyboardTheme {
-            return if (glassBlurActive) {
-                KeyboardTheme(
-                    isDark = true,
-                    isGlassBlurActive = true,
-                    backgroundColor = Color.argb(182, 0x1B, 0x1C, 0x1E),
-                    backgroundSheenTop = Color.argb(34, 0xFF, 0xFF, 0xFF),
-                    backgroundSheenBottom = Color.argb(28, 0x00, 0x00, 0x00),
-                    topDividerColor = Color.argb(54, 0xFF, 0xFF, 0xFF),
-                    keyBgColor = Color.argb(202, 0x2D, 0x2F, 0x31),
-                    keyBgHighlightColor = Color.argb(224, 0x3A, 0x3D, 0x41),
-                    keyPressedColor = Color.argb(232, 0x4B, 0x4F, 0x54),
-                    funcKeyBgColor = Color.argb(180, 0x23, 0x25, 0x27),
-                    funcKeyBgHighlightColor = Color.argb(206, 0x2F, 0x32, 0x36),
-                    funcKeyPressedColor = Color.argb(228, 0x3C, 0x40, 0x45),
-                    accentKeyBgColor = Color.argb(234, 0x8A, 0xB4, 0xF8),
-                    accentKeyPressedColor = Color.argb(248, 0x66, 0x9D, 0xF6),
-                    accentKeyTextColor = Color.rgb(0x11, 0x1A, 0x2B),
-                    keyBorderTopColor = Color.argb(56, 0xFF, 0xFF, 0xFF),
-                    keyBorderOuterColor = Color.argb(28, 0xFF, 0xFF, 0xFF),
-                    keyShadowColor = Color.argb(92, 0x00, 0x00, 0x00),
-                    textColor = Color.rgb(0xE8, 0xEA, 0xED),
-                    secondaryTextColor = Color.argb(176, 0xBD, 0xC1, 0xC6),
-                    popupBgColor = Color.argb(240, 0x35, 0x38, 0x3C),
-                    popupBorderColor = Color.argb(72, 0xFF, 0xFF, 0xFF),
-                    popupTextColor = Color.rgb(0xE8, 0xEA, 0xED),
-                    stripBgColor = Color.argb(192, 0x1B, 0x1C, 0x1E),
-                    stripBadgeBgColor = Color.argb(196, 0x2D, 0x2F, 0x31),
-                    stripBadgeTextColor = Color.rgb(0x8A, 0xB4, 0xF8),
-                    keyCornerRadiusDp = 6f
-                )
-            } else {
-                KeyboardTheme(
-                    isDark = true,
-                    isGlassBlurActive = false,
-                    backgroundColor = Color.argb(245, 0x1B, 0x1C, 0x1E),
-                    backgroundSheenTop = Color.argb(26, 0xFF, 0xFF, 0xFF),
-                    backgroundSheenBottom = Color.argb(24, 0x00, 0x00, 0x00),
-                    topDividerColor = Color.argb(40, 0xFF, 0xFF, 0xFF),
-                    keyBgColor = Color.rgb(0x2D, 0x2F, 0x31),
-                    keyBgHighlightColor = Color.rgb(0x36, 0x38, 0x3B),
-                    keyPressedColor = Color.rgb(0x45, 0x48, 0x4C),
-                    funcKeyBgColor = Color.rgb(0x23, 0x25, 0x27),
-                    funcKeyBgHighlightColor = Color.rgb(0x2C, 0x2E, 0x31),
-                    funcKeyPressedColor = Color.rgb(0x39, 0x3C, 0x40),
-                    accentKeyBgColor = Color.rgb(0x8A, 0xB4, 0xF8),
-                    accentKeyPressedColor = Color.rgb(0x66, 0x9D, 0xF6),
-                    accentKeyTextColor = Color.rgb(0x11, 0x1A, 0x2B),
-                    keyBorderTopColor = Color.argb(40, 0xFF, 0xFF, 0xFF),
-                    keyBorderOuterColor = Color.argb(18, 0xFF, 0xFF, 0xFF),
-                    keyShadowColor = Color.argb(104, 0x00, 0x00, 0x00),
-                    textColor = Color.rgb(0xE8, 0xEA, 0xED),
-                    secondaryTextColor = Color.rgb(0x9A, 0xA0, 0xA6),
-                    popupBgColor = Color.argb(248, 0x35, 0x38, 0x3C),
-                    popupBorderColor = Color.argb(54, 0xFF, 0xFF, 0xFF),
-                    popupTextColor = Color.rgb(0xE8, 0xEA, 0xED),
-                    stripBgColor = Color.argb(246, 0x1B, 0x1C, 0x1E),
-                    stripBadgeBgColor = Color.rgb(0x2D, 0x2F, 0x31),
-                    stripBadgeTextColor = Color.rgb(0x8A, 0xB4, 0xF8),
-                    keyCornerRadiusDp = 6f
-                )
-            }
-        }
+        fun light(glassBlurActive: Boolean = false): KeyboardTheme =
+            fromPreset(KeyboardThemePreset.MIST_SLATE, showKeyBorder = true, glassBlurActive = glassBlurActive)
+
+        fun dark(glassBlurActive: Boolean = false): KeyboardTheme =
+            fromPreset(KeyboardThemePreset.TWILIGHT_INDIGO, showKeyBorder = true, glassBlurActive = glassBlurActive)
 
         fun fromConfiguration(
             configuration: Configuration,
@@ -171,6 +122,19 @@ data class KeyboardTheme(
             val isNight = (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
             return if (isNight) dark(glassBlurActive) else light(glassBlurActive)
+        }
+
+        private fun shiftBrightness(color: Int, delta: Float): Int {
+            val a = Color.alpha(color)
+            val r = (Color.red(color) + (255 * delta)).toInt().coerceIn(0, 255)
+            val g = (Color.green(color) + (255 * delta)).toInt().coerceIn(0, 255)
+            val b = (Color.blue(color) + (255 * delta)).toInt().coerceIn(0, 255)
+            return Color.argb(a, r, g, b)
+        }
+
+        private fun isColorLight(color: Int): Boolean {
+            val lum = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255.0
+            return lum > 0.62
         }
     }
 }

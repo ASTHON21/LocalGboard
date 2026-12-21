@@ -184,6 +184,27 @@ object DictSanitizer {
         return parsed.toInt().coerceIn(MIN_FREQ, MAX_LEXICON_FREQ)
     }
 
+    fun sanitizeShortcut(raw: String): String? {
+        val clean = raw.trim().lowercase()
+        if (clean.isEmpty() || clean.length > MAX_SHORTCUT_LEN) return null
+        if (containsForbiddenControl(clean)) return null
+        if (!SHORTCUT_REGEX.matches(clean)) return null
+        return clean
+    }
+
+    fun sanitizePersonalPhrase(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isEmpty() || clean.length > MAX_PERSONAL_PHRASE_LEN) return null
+        if (containsForbiddenControl(clean)) return null
+        return clean
+    }
+
+    fun sanitizeClipboardText(raw: String): String? {
+        if (raw.isEmpty() || raw.length > MAX_CLIPBOARD_TEXT_LEN) return null
+        if (containsForbiddenControl(raw.replace("\n", "").replace("\r", "").replace("\t", ""))) return null
+        return raw
+    }
+
     fun isValidSqliteHeader(headerBytes: ByteArray, length: Int): Boolean {
         if (length < SQLITE_HEADER_MAGIC.size) return false
         for (i in SQLITE_HEADER_MAGIC.indices) {
@@ -192,5 +213,10 @@ object DictSanitizer {
         return true
     }
 
+    const val MAX_SHORTCUT_LEN = 16
+    const val MAX_PERSONAL_PHRASE_LEN = 200
+    const val MAX_CLIPBOARD_TEXT_LEN = 2000
+
+    private val SHORTCUT_REGEX = Regex("^[a-z0-9_]{1,$MAX_SHORTCUT_LEN}$")
     private val SQLITE_HEADER_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
 }
